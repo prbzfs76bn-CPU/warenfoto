@@ -1310,6 +1310,7 @@
       html = l.length ? tabelle(['Nr.', 'Partie', 'Code-Inhalt', 'Prüfstatus', 'Scanzeit'], l.map(posZeile)) : '<div class="leer">' + (LP.tab === 'liste' ? 'Noch keine Codes vom Wareneingabezettel. Tippe auf „Zettel einscannen“.' : LP.tab === 'fehlend' ? 'Nichts mehr offen – alle Partien geprüft. ✓' : 'Noch keine Partie geprüft.') + '</div>';
     }
     $('#lpTabelle').innerHTML = html;
+    $('#btnLpLeeren').hidden = !(LP.tab === 'liste' && v.pos.length);
     $$('#lpTabelle [data-weg]').forEach(function (b) { b.onclick = function (e) { e.stopPropagation(); lpPositionWeg(b.dataset.weg); }; });
     $$('#lpTabelle [data-pr]').forEach(function (b) {
       b.onclick = function (e) {
@@ -1778,6 +1779,7 @@
   function zettelFotoGewaehlt() { var d = this.files && this.files[0]; if (d) zettelDatei(d); }
   $('#dateiZettel').addEventListener('change', zettelFotoGewaehlt);
   $('#dateiZettelWahl').addEventListener('change', zettelFotoGewaehlt);
+  $('#btnLpLeeren').addEventListener('click', function () { $('#btnLzLeeren').click(); });
   $('#btnLzLeeren').addEventListener('click', function () {
     frage('Ganze Scanliste löschen?', 'Alle Einträge vom Wareneingabezettel werden entfernt. Danach kann der Zettel neu eingescannt werden.', 'Alles löschen').then(function (j) {
       if (!j) return;
