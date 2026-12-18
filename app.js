@@ -1385,11 +1385,14 @@
   setInterval(function () { if (!document.hidden && (aktuelleSeite === 'lpliste' || aktuelleSeite === 'start')) eingangPruefen(aktuelleSeite === 'lpliste'); }, 60000);
 
   /* ---------- Zettel ansehen (Foto oder PDF) ---------- */
+  var zaLauf = 0;
   function zettelAnsehen(z, lp) {
+    var lauf = ++zaLauf;
     $('#zettelAnsicht').hidden = false; verlaufPush();
     $('#zaInfo').textContent = (lp.lieferant || '') + ' · ' + tagDe(lp.datum);
     $('#zaSeiten').innerHTML = '<div class="spinner" style="margin:40px auto"></div>';
     api('zettelLaden', { id: z.id }, { timeout: 120000 }).then(function (d) {
+      if (lauf !== zaLauf || $('#zettelAnsicht').hidden) return;      // inzwischen geschlossen
       var el = $('#zaSeiten');
       if (!/pdf/i.test(d.mime)) { el.innerHTML = '<img src="data:' + d.mime + ';base64,' + d.daten + '" alt="Zettel">'; return; }
       el.innerHTML = '';
@@ -1397,7 +1400,8 @@
       return pdfjs().then(function (m) { return m.getDocument({ data: bytes }).promise; }).then(function (doc) {
         var k = Promise.resolve();
         for (var i = 1; i <= Math.min(doc.numPages, 20); i++) (function (nr) {
-          k = k.then(function () { return doc.getPage(nr); }).then(function (seite) {
+          k = k.then(function () { if (lauf !== zaLauf) return null; return doc.getPage(nr); }).then(function (seite) {
+            if (!seite || lauf !== zaLauf) return;
             var v = seite.getViewport({ scale: Math.min(2.5, 1800 / seite.getViewport({ scale: 1 }).width) });
             var c = document.createElement('canvas'); c.width = v.width; c.height = v.height; el.appendChild(c);
             return seite.render({ canvasContext: c.getContext('2d'), viewport: v }).promise;
@@ -1407,9 +1411,15 @@
       });
     }).catch(function (e) { $('#zaSeiten').innerHTML = '<div class="leer">' + esc(e.message) + '</div>'; });
   }
-  function zettelAnsichtZu() { $('#zettelAnsicht').hidden = true; $('#zaSeiten').innerHTML = ''; }
-  $('#zaZu').addEventListener('click', function () { zurueck(false); });
-  $('#zaZu2').addEventListener('click', function () { zurueck(false); });
+  function zettelAnsichtZu() { zaLauf++; $('#zettelAnsicht').hidden = true; $('#zaSeiten').innerHTML = ''; }
+  // Schließen per Knopf: Ansicht zu und den Verlaufs-Eintrag wieder entfernen (Zurück-Wischen bleibt richtig)
+  function zettelSchliessen(e) {
+    if (e) { e.preventDefault(); e.stopPropagation(); }
+    if ($('#zettelAnsicht').hidden) return;
+    zettelAnsichtZu();
+    if (verlaufTief > 0) { popIgnorieren++; verlaufTief--; history.back(); }
+  }
+  ['#zaZu', '#zaZu2'].forEach(function (id) { $(id).addEventListener('click', zettelSchliessen); $(id).addEventListener('touchend', zettelSchliessen); });
 
   /* ---------- Fotos einer Lieferantenprüfung ---------- */
   function lpFotosLaden() {
