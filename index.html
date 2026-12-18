@@ -7,13 +7,15 @@
 <meta name="robots" content="noindex, nofollow">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-title" content="Warenfoto">
+<meta name="apple-mobile-web-app-title" content="Warenfoto & Prüfung">
+<meta name="application-name" content="Warenfoto & Prüfung">
+<meta name="format-detection" content="telephone=no">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="theme-color" content="#1f2326">
 <link rel="icon" type="image/png" href="favicon.png">
-<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png">
 <link rel="manifest" href="manifest.json">
-<link rel="stylesheet" href="app.css?v=1">
+<link rel="stylesheet" href="app.css?v=2">
 </head>
 <body>
 <div id="app">
@@ -42,9 +44,11 @@
         <label>Benutzername<input name="benutzername" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" required></label>
         <label>Passwort<input name="passwort" type="password" autocomplete="current-password" required></label>
         <div class="feld-name" id="setupName" hidden><label>Dein Name<input name="name" autocomplete="name"></label></div>
+        <label class="haken-feld"><input type="checkbox" name="merken" checked><span></span>Zugangsdaten merken</label>
         <button class="btn btn-primaer btn-gross" type="submit" id="btnLogin">Anmelden</button>
         <p class="fehlertext" id="loginFehler"></p>
       </form>
+      <button class="btn btn-link" id="btnZugangLoeschen" hidden>Gespeicherte Zugangsdaten löschen</button>
     </div>
   </section>
 
@@ -60,7 +64,11 @@
     <div class="kacheln">
       <button class="kachel kachel-haupt" data-ziel="pruefung">
         <svg viewBox="0 0 24 24"><path d="M3 7V4h3M18 4h3v3M21 17v3h-3M6 20H3v-3"/><path d="M7 8h2v2H7zM11 8h2M15 8h2v2M7 12h4M13 12v4M7 16h2M15 14h2v2"/></svg>
-        <span class="kachel-text"><b>Warenprüfung starten</b><small>2 Codes scannen · vergleichen · fotografieren</small></span>
+        <span class="kachel-text"><b>Warenprüfung</b><small id="kachelPruefText">Ware ↔ Zettel vergleichen · fotografieren</small></span>
+      </button>
+      <button class="kachel kachel-lp" data-ziel="lieferant">
+        <svg viewBox="0 0 24 24"><path d="M3 7l9-4 9 4v10l-9 4-9-4z"/><path d="M3 7l9 4 9-4M12 11v10"/></svg>
+        <span class="kachel-text"><b>Lieferanten&shy;prüfung</b><small>Zettel scannen · Ware abgleichen</small></span>
       </button>
       <button class="kachel" data-ziel="suche">
         <svg viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21"/></svg>
@@ -70,11 +78,12 @@
         <svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.6 3.4-5.5 6.5-5.5s5.7 1.9 6.5 5.5"/><circle cx="17.5" cy="9" r="2.5"/><path d="M17 14c2.5 0 4 1.6 4.5 4.5"/></svg>
         <span class="kachel-text"><b>Benutzerverwaltung</b><small>Nur Administrator</small></span>
       </button>
-      <button class="kachel nur-admin" data-ziel="einstellungen">
+      <button class="kachel" data-ziel="einstellungen">
         <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/></svg>
-        <span class="kachel-text"><b>Einstellungen</b><small>Nur Administrator</small></span>
+        <span class="kachel-text"><b>Einstellungen</b><small>Scanner · Ablauf</small></span>
       </button>
     </div>
+    <div id="startHinweise" class="hinweise"></div>
     <div class="start-fuss" id="startFuss"></div>
   </section>
 
@@ -90,19 +99,34 @@
       </div>
     </div>
     <div class="scan-rahmen" id="scanRahmen"><i></i><i></i><i></i><i></i><div class="scan-linie"></div></div>
+    <div class="scan-panel" id="scanPanel" hidden>
+      <div class="sp-symbol"><svg viewBox="0 0 24 24"><path d="M4 5h11l3 5v3H8l-4-4z"/><path d="M8 13l-1 6h4l1-6M15 5l1-2"/></svg></div>
+      <div class="sp-titel">Bereit für den Handscanner</div>
+      <div class="sp-text">Einfach scannen – der Code wird automatisch übernommen.</div>
+      <div class="sp-info" id="panelInfo"></div>
+    </div>
+    <div class="kam-ergebnis" id="kamErgebnis" hidden></div>
     <div class="kam-meldung" id="kamMeldung" hidden></div>
     <div class="kam-unten" id="kamUntenScan">
-      <button class="btn btn-glas" id="btnStandbild"><svg viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="14" rx="2"/><circle cx="12" cy="13" r="4"/><path d="M8 6l2-3h4l2 3"/></svg>Code abfotografieren</button>
-      <button class="btn btn-glas" id="btnManuell"><svg viewBox="0 0 24 24"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/></svg>Eintippen</button>
+      <div class="kam-info" id="kamInfo" hidden></div>
+      <div class="kam-knoepfe">
+        <button class="btn btn-glas" id="btnStandbild"><svg viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="14" rx="2"/><circle cx="12" cy="13" r="4"/><path d="M8 6l2-3h4l2 3"/></svg>Code abfotografieren</button>
+        <button class="btn btn-glas" id="btnKameraAn" hidden><svg viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="14" rx="2"/><circle cx="12" cy="13" r="4"/></svg>Kamera</button>
+        <button class="btn btn-glas" id="btnKameraAus" hidden><svg viewBox="0 0 24 24"><path d="M4 5h11l3 5v3H8l-4-4z"/><path d="M8 13l-1 6h4l1-6"/></svg>Handscanner</button>
+        <button class="btn btn-glas" id="btnManuell"><svg viewBox="0 0 24 24"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/></svg>Eintippen</button>
+      </div>
+      <button class="btn btn-fertig" id="btnScanFertig" hidden></button>
     </div>
     <div class="kam-unten kam-unten-foto" id="kamUntenFoto" hidden>
-      <button class="btn btn-glas btn-klein" id="btnSystemKamera"><svg viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="14" rx="2"/><circle cx="12" cy="13" r="4"/></svg>Handy-Kamera</button>
+      <div class="kam-links"><button class="btn btn-glas btn-klein" id="btnSystemKamera"><svg viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="14" rx="2"/><circle cx="12" cy="13" r="4"/></svg>Handy-Kamera</button>
+        <button class="btn btn-glas btn-klein" id="btnGalerie"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-8 9"/></svg>Auswählen</button></div>
       <button class="ausloeser" id="btnAusloeser" aria-label="Foto aufnehmen"><span></span></button>
       <div class="foto-zaehler" id="fotoZaehler"></div>
     </div>
     <div class="blitz" id="blitz"></div>
     <input type="file" accept="image/*" capture="environment" id="dateiStandbild" hidden>
     <input type="file" accept="image/*" capture="environment" id="dateiSystemFoto" hidden>
+    <input type="file" accept="image/*" id="dateiGalerie" hidden>
   </section>
 
   <!-- Ergebnis Grün / Rot -->
@@ -122,12 +146,82 @@
   <section class="seite seite-frage" id="s-frage">
     <div class="frage-bild"><img id="frageBild" alt="Aufnahme"></div>
     <div class="frage-name" id="frageName"></div>
-    <div class="frage-text">Möchtest du ein weiteres Foto aufnehmen?</div>
+    <div class="frage-info leise" id="frageInfo"></div>
+    <div class="frage-text">WEITERES FOTO AUFNEHMEN?</div>
     <div class="frage-knoepfe">
       <button class="btn btn-ja" id="btnJa">JA</button>
       <button class="btn btn-nein" id="btnNein">NEIN</button>
     </div>
     <button class="btn btn-link" id="btnVerwerfen">Foto unscharf? Verwerfen und neu aufnehmen</button>
+  </section>
+
+  <!-- Frage: Foto hinzufügen? -->
+  <section class="seite seite-fotofrage" id="s-fotofrage">
+    <div class="ff-inhalt">
+      <div class="ff-pos" id="ffPos"></div>
+      <div class="ff-symbol"><svg viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="14" rx="2"/><circle cx="12" cy="13" r="4"/><path d="M8 6l2-3h4l2 3"/></svg></div>
+      <div class="ff-partie" id="ffPartie"></div>
+      <div class="leise" id="ffInfo"></div>
+      <div class="frage-text" style="margin-top:18px">FOTO HINZUFÜGEN?</div>
+    </div>
+    <div class="frage-knoepfe">
+      <button class="btn btn-ja" id="btnFfJa">JA</button>
+      <button class="btn btn-nein" id="btnFfNein">NEIN</button>
+    </div>
+    <button class="btn btn-link" id="btnFfSpaeter">Fotodokumentation später fortsetzen</button>
+  </section>
+
+  <!-- Mehrfachprüfung -->
+  <section class="seite" id="s-mehrfach">
+    <label class="haken-feld gross"><input type="checkbox" id="mfSofort"><span></span>Sofort nach erfolgreicher Prüfung Foto machen</label>
+    <div class="zahlen zahlen4" id="mfZahlen"></div>
+    <button class="btn btn-primaer btn-gross" id="btnMfScan"><svg viewBox="0 0 24 24"><path d="M3 7V4h3M18 4h3v3M21 17v3h-3M6 20H3v-3M7 12h10"/></svg>Artikel scannen</button>
+    <ul class="pruefliste" id="mfListe"></ul>
+    <div class="unten-knoepfe">
+      <button class="btn btn-fertig-gross btn-gross" id="btnMfFertig">FERTIG – ZUR FOTODOKUMENTATION</button>
+      <button class="btn btn-link" id="btnMfLeeren">Prüfliste leeren</button>
+    </div>
+  </section>
+
+  <!-- Lieferantenprüfungen: Übersicht -->
+  <section class="seite" id="s-lpliste">
+    <button class="btn btn-primaer btn-gross" id="btnLpNeu"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Neue Lieferantenprüfung</button>
+    <div class="lp-filterzeile">
+      <input id="lpSuche" placeholder="Suchen: Lieferant, Datum, LP-Nr. …" autocomplete="off" enterkeyhint="search">
+      <div class="segment" id="lpFilter"><button data-f="offen">Offen</button><button data-f="alle">Alle</button></div>
+    </div>
+    <div id="lpListe" class="liste"></div>
+  </section>
+
+  <!-- Lieferantenprüfung: Detail -->
+  <section class="seite" id="s-lp">
+    <div class="karte lp-kopf" id="lpKopf"></div>
+    <div class="zahlen zahlen4" id="lpZahlen"></div>
+    <div class="balken gross"><i id="lpBalken"></i></div>
+    <div class="lp-aktionen">
+      <button class="btn btn-sekundaer btn-gross" id="btnLpZettel"><svg viewBox="0 0 24 24"><path d="M6 3h9l4 4v14H6z"/><path d="M9 12h7M9 16h7M9 8h3"/></svg>Zettel einscannen</button>
+      <button class="btn btn-primaer btn-gross" id="btnLpWare"><svg viewBox="0 0 24 24"><path d="M3 7V4h3M18 4h3v3M21 17v3h-3M6 20H3v-3M7 12h10"/></svg>Ware prüfen</button>
+    </div>
+    <label class="haken-feld"><input type="checkbox" id="lpSofort"><span></span>Sofort nach erfolgreicher Prüfung Foto machen</label>
+    <button class="btn btn-sekundaer btn-gross" id="btnLpDoku" hidden></button>
+    <div class="tabs" id="lpTabs"></div>
+    <div id="lpTabelle" class="tab-rahmen"></div>
+  </section>
+
+  <!-- Lieferantenprüfung: Zettel scannen -->
+  <section class="seite" id="s-lpzettel">
+    <div class="leise lz-kopf" id="lzKopf"></div>
+    <div id="lzLetzter"></div>
+    <form class="such-zeile lz-eingabe" id="formLz">
+      <input id="lzEingabe" placeholder="Code eintippen oder einfügen …" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" enterkeyhint="done">
+      <button class="btn btn-sekundaer" type="submit">Übernehmen</button>
+    </form>
+    <div class="lp-aktionen">
+      <button class="btn btn-sekundaer" id="btnLzKamera"><svg viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="14" rx="2"/><circle cx="12" cy="13" r="4"/></svg>Kamera</button>
+      <button class="btn btn-primaer" id="btnLzFertig">Fertig</button>
+    </div>
+    <div class="leise lz-zahl" id="lzZahl"></div>
+    <div id="lzTabelle" class="tab-rahmen"></div>
   </section>
 
   <!-- Abschluss -->
@@ -163,8 +257,37 @@
 
   <!-- Einstellungen -->
   <section class="seite" id="s-einstellungen">
-    <div class="karte" id="uebersichtKarte"><h3>Übersicht</h3><div id="uebersicht" class="zahlen"></div></div>
     <div class="karte">
+      <h3>Scanner <span class="marke">dieses Gerät</span></h3>
+      <label class="schalter"><input type="checkbox" id="gScanner"><span></span>Handscanner verwenden (USB / Bluetooth)</label>
+      <label class="schalter"><input type="checkbox" id="gAuto"><span></span>Automatische Wiederverbindung – Scanner nach dem Öffnen der App sofort wieder verwenden</label>
+      <label class="schalter"><input type="checkbox" id="gKamera"><span></span>Kamera zum Scannen benutzen</label>
+      <label>Tastatur-Layout des Scanners
+        <select id="gLayout"><option value="auto">Wie dieses Gerät (Standard)</option><option value="us">US (wenn Y/Z oder Sonderzeichen vertauscht sind)</option></select></label>
+      <div class="scan-status" id="gStatus"></div>
+      <div class="zeile2"><button class="btn btn-sekundaer" id="btnScanTest">Verbindung testen</button><button class="btn btn-sekundaer" id="btnScanTrennen">Scanner trennen</button></div>
+      <p class="leise klein">Koppeln: Scanner im Tastatur-Modus (HID). iPhone/iPad: Einstellungen → Bluetooth → Scanner antippen. PC: USB einstecken oder in den Bluetooth-Einstellungen koppeln. Danach kommt jeder Scan automatisch in der App an.</p>
+    </div>
+    <div class="karte nur-admin">
+      <h3>Warenprüfung <span class="marke admin">alle Geräte</span></h3>
+      <label class="schalter"><input type="checkbox" data-a="mehrfachscan"><span></span>Mehrfachscan (mehrere Artikel nacheinander, Prüfliste)</label>
+      <label class="schalter"><input type="checkbox" data-a="zettelZuerst"><span></span>Wareneingabezettel zuerst scannen</label>
+      <label class="schalter"><input type="checkbox" data-a="sofortFoto"><span></span>Sofort nach erfolgreicher Prüfung fotografieren (Vorgabe)</label>
+      <label class="schalter"><input type="checkbox" data-a="kameraNachScans"><span></span>Kamera nach Abschluss der Scans automatisch öffnen</label>
+    </div>
+    <div class="karte nur-admin">
+      <h3>Fotodokumentation <span class="marke admin">alle Geräte</span></h3>
+      <label class="schalter"><input type="checkbox" data-a="fotoKameraAuto"><span></span>Kamera automatisch öffnen (sonst Frage „Foto hinzufügen?“)</label>
+      <label class="schalter"><input type="checkbox" data-a="fotoManuell"><span></span>Manuelle Fotoauswahl (Foto aus Galerie/Dateien)</label>
+      <label class="schalter"><input type="checkbox" data-a="fotoSpaeter"><span></span>Fotodokumentation überspringen / später fortsetzen</label>
+      <div class="zeile2 stapeln">
+        <label>Größe (längste Seite)
+          <select id="eiPixel"><option value="1600">1600 px (klein)</option><option value="2000">2000 px (empfohlen)</option><option value="2600">2600 px</option><option value="3200">3200 px (groß)</option><option value="4000">4000 px (maximal)</option></select></label>
+        <label>Qualität
+          <select id="eiQualitaet"><option value="0.75">Normal</option><option value="0.85">Hoch (empfohlen)</option><option value="0.92">Sehr hoch</option></select></label>
+      </div>
+    </div>
+    <div class="karte nur-admin">
       <h3>Partienummer-Erkennung</h3>
       <p class="leise">Die Regeln werden der Reihe nach geprüft. Die Klammer <code>( … )</code> im Muster markiert die Nummer.</p>
       <div class="zeile2">
@@ -181,16 +304,13 @@
         <div id="testErgebnis" class="test-ergebnis"></div>
       </div>
     </div>
+    <div class="unten-knoepfe nur-admin"><button class="btn btn-primaer btn-gross" id="btnEinstSpeichern">Erkennung &amp; Fotogröße speichern</button></div>
+    <div class="karte nur-admin" id="uebersichtKarte" style="margin-top:14px"><h3>Übersicht</h3><div id="uebersicht" class="zahlen"></div></div>
     <div class="karte">
-      <h3>Fotos</h3>
-      <div class="zeile2 stapeln">
-        <label>Größe (längste Seite)
-          <select id="eiPixel"><option value="1600">1600 px (klein)</option><option value="2000">2000 px (empfohlen)</option><option value="2600">2600 px</option><option value="3200">3200 px (groß)</option><option value="4000">4000 px (maximal)</option></select></label>
-        <label>Qualität
-          <select id="eiQualitaet"><option value="0.75">Normal</option><option value="0.85">Hoch (empfohlen)</option><option value="0.92">Sehr hoch</option></select></label>
-      </div>
+      <h3>Anmeldung <span class="marke">dieses Gerät</span></h3>
+      <p class="leise klein" id="zugangStatus"></p>
+      <button class="btn btn-gefahr" id="btnZugangLoeschen2">Gespeicherte Zugangsdaten löschen</button>
     </div>
-    <div class="unten-knoepfe"><button class="btn btn-primaer btn-gross" id="btnEinstSpeichern">Einstellungen speichern</button></div>
   </section>
 
 </div>
@@ -207,10 +327,11 @@
 <!-- Dialog -->
 <div id="dialog" hidden><div class="dlg-karte" id="dlgKarte"></div></div>
 <div id="toast" hidden></div>
+<input id="scanSenke" class="scan-senke" inputmode="none" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" tabindex="-1" aria-hidden="true">
 
-<script src="config.js?v=1"></script>
-<script src="pa.js?v=1"></script>
+<script src="config.js?v=2"></script>
+<script src="pa.js?v=2"></script>
 <script src="zxing-reader.js?v=3.1.9"></script>
-<script src="app.js?v=1"></script>
+<script src="app.js?v=2"></script>
 </body>
 </html>

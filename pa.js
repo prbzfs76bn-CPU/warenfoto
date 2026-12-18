@@ -59,8 +59,38 @@
     return { fehler: 'Keine Partienummer im Code gefunden.' };
   }
 
+  /**
+   * Alle Partienummern eines Codes (z. B. Wareneingabezettel mit mehreren Partien).
+   * Es gilt die erste Regel, die überhaupt etwas findet.
+   * @returns {{partien:string[], regel:string}|{fehler:string}}
+   */
+  function partienAusCode(text, einst) {
+    var e = einst || {};
+    var praefix = (e.praefix == null ? 'PA' : String(e.praefix)).toUpperCase();
+    var regeln = e.regeln || [];
+    var t = vorbereiten(text);
+    if (!t.trim()) return { fehler: 'Der Code ist leer.' };
+    for (var i = 0; i < regeln.length; i++) {
+      var re;
+      try { re = new RegExp(regeln[i].muster, 'gi'); } catch (x) { continue; }
+      var liste = [], gesehen = {}, m, n = 0;
+      while ((m = re.exec(t)) !== null) {
+        if (m[1]) {
+          var nr = nummerAufbereiten(m[1], e);
+          var pa = (praefix && nr.indexOf(praefix) !== 0) ? praefix + nr : nr;
+          if (!gesehen[pa]) { gesehen[pa] = true; liste.push(pa); }
+          n++;
+        }
+        if (m.index === re.lastIndex) re.lastIndex++;
+        if (n > 200) break;
+      }
+      if (liste.length) return { partien: liste, regel: regeln[i].name || ('Regel ' + (i + 1)) };
+    }
+    return { fehler: 'Keine Partienummer im Code gefunden.' };
+  }
+
   function normPartie(s) { return String(s || '').trim().toUpperCase().replace(/\s+/g, ''); }
 
-  var api = { partieAusCode: partieAusCode, normPartie: normPartie };
+  var api = { partieAusCode: partieAusCode, partienAusCode: partienAusCode, normPartie: normPartie };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else global.PA = api;
 })(this);

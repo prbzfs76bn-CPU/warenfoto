@@ -1,40 +1,54 @@
-/* Warenfoto & Prüfung – App */
+/* Warenfoto & Prüfung – App (Version 2) */
 (function () {
   'use strict';
-  var VERSION = '1.0.0';
+  var VERSION = '2.0.0';
   var API = (window.WF_CONFIG && window.WF_CONFIG.api) || '';
   var FORMATE = ['QRCode', 'MicroQRCode', 'Aztec', 'DataMatrix'];
 
-  /* ---------------- Hilfen ---------------- */
+  /* ================= Hilfen ================= */
   var $ = function (s, el) { return (el || document).querySelector(s); };
   var $$ = function (s, el) { return Array.prototype.slice.call((el || document).querySelectorAll(s)); };
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
   function uuid() { return (crypto.randomUUID ? crypto.randomUUID() : 'x' + Date.now().toString(36) + Math.random().toString(36).slice(2)); }
-  function warte(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
-  var lokal = {
-    get: function (k) { try { return JSON.parse(localStorage.getItem('wf_' + k)); } catch (e) { return null; } },
-    set: function (k, v) { try { localStorage.setItem('wf_' + k, JSON.stringify(v)); } catch (e) {} },
-    del: function (k) { try { localStorage.removeItem('wf_' + k); } catch (e) {} }
-  };
+  function speicher(art) {
+    return {
+      get: function (k) { try { return JSON.parse(art.getItem('wf_' + k)); } catch (e) { return null; } },
+      set: function (k, v) { try { art.setItem('wf_' + k, JSON.stringify(v)); } catch (e) {} },
+      del: function (k) { try { art.removeItem('wf_' + k); } catch (e) {} }
+    };
+  }
+  var lokal = speicher(window.localStorage), sitzung = speicher(window.sessionStorage);
   function datumZeit(iso) {
     if (!iso) return '';
     var d = new Date(iso);
     return d.toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric' }) + ', ' + d.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' }) + ' Uhr';
   }
+  function uhrzeit(iso) { return iso ? new Date(iso).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : ''; }
+  function tagDe(iso) { if (!iso) return ''; var p = String(iso).slice(0, 10).split('-'); return p.length === 3 ? p[2] + '.' + p[1] + '.' + p[0] : iso; }
+  function heuteIso() { var d = new Date(); return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2); }
+  function mehrzahl(n, eins, viele) { return n + ' ' + (n === 1 ? eins : viele); }
   var toastTimer;
   function toast(text, fehler) {
     var t = $('#toast'); t.textContent = text; t.className = fehler ? 'fehler' : ''; t.hidden = false;
     clearTimeout(toastTimer); toastTimer = setTimeout(function () { t.hidden = true; }, fehler ? 4500 : 2600);
   }
+  var ICON = {
+    haken: '<svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>',
+    kreuz: '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>',
+    doppelt: '<svg viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 00-2-2H6a2 2 0 00-2 2v8a2 2 0 002 2h2"/></svg>',
+    scanner: '<svg viewBox="0 0 24 24"><path d="M4 5h11l3 5v3H8l-4-4z"/><path d="M8 13l-1 6h4l1-6M15 5l1-2"/></svg>',
+    kamera: '<svg viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="14" rx="2"/><circle cx="12" cy="13" r="4"/><path d="M8 6l2-3h4l2 3"/></svg>'
+  };
 
-  /* ---------------- Ton & Vibration ---------------- */
+  /* ================= Ton & Vibration ================= */
   var audio = null;
   function audioBereit() { try { if (!audio) audio = new (window.AudioContext || window.webkitAudioContext)(); if (audio.state === 'suspended') audio.resume(); } catch (e) {} }
   document.addEventListener('pointerdown', audioBereit, { passive: true });
+  document.addEventListener('keydown', audioBereit, { passive: true });
   function ton(art) {
     try {
       if (!audio) return;
-      var folge = art === 'gut' ? [[880, 0, .09], [1320, .1, .16]] : art === 'schlecht' ? [[220, 0, .22], [180, .25, .35]] : [[1200, 0, .07]];
+      var folge = art === 'gut' ? [[880, 0, .09], [1320, .1, .16]] : art === 'schlecht' ? [[220, 0, .22], [180, .25, .35]] : art === 'warnung' ? [[660, 0, .12], [660, .18, .3]] : [[1200, 0, .07]];
       folge.forEach(function (f) {
         var o = audio.createOscillator(), g = audio.createGain();
         o.type = art === 'schlecht' ? 'square' : 'sine'; o.frequency.value = f[0];
@@ -44,11 +58,30 @@
         o.connect(g); g.connect(audio.destination); o.start(audio.currentTime + f[1]); o.stop(audio.currentTime + f[2] + .02);
       });
     } catch (e) {}
-    try { if (navigator.vibrate) navigator.vibrate(art === 'gut' ? [60, 40, 60] : art === 'schlecht' ? [300, 100, 300, 100, 300] : 40); } catch (e) {}
+    try { if (navigator.vibrate) navigator.vibrate(art === 'gut' ? [60, 40, 60] : art === 'schlecht' ? [300, 100, 300, 100, 300] : art === 'warnung' ? [120, 80, 120] : 40); } catch (e) {}
   }
 
-  /* ---------------- Server ---------------- */
-  var Z = { token: lokal.get('token'), benutzer: lokal.get('benutzer'), einst: lokal.get('einst') };
+  /* ================= Anmeldedaten & Server ================= */
+  // „Zugangsdaten merken“: Anmeldung bleibt dauerhaft auf dem Gerät (sonst nur bis die App geschlossen wird).
+  // Das Passwort selbst speichert die App nie – das übernimmt der Passwort-Manager des Geräts/Browsers.
+  function merkenAn() { return lokal.get('merken') !== false; }
+  var Z = { token: lokal.get('token') || sitzung.get('token'), benutzer: lokal.get('benutzer'), einst: lokal.get('einst') };
+  function tokenSetzen(t) {
+    Z.token = t;
+    lokal.del('token'); sitzung.del('token');
+    if (t) (merkenAn() ? lokal : sitzung).set('token', t);
+  }
+  var STANDARD_ABLAUF = { mehrfachscan: true, zettelZuerst: false, sofortFoto: false, kameraNachScans: true, fotoKameraAuto: true, fotoManuell: true, fotoSpaeter: true };
+  function A() { var a = (Z.einst && Z.einst.ablauf) || {}; var o = {}; Object.keys(STANDARD_ABLAUF).forEach(function (k) { o[k] = a[k] === undefined ? STANDARD_ABLAUF[k] : !!a[k]; }); return o; }
+  // Geräte-Einstellungen (Scanner) – gelten nur für dieses Gerät
+  var istTouch = ('ontouchstart' in window) || navigator.maxTouchPoints > 0;
+  var STANDARD_GERAET = { scanner: true, autoVerbinden: true, kameraScan: istTouch, layout: 'auto' };
+  function G() { var g = lokal.get('geraet') || {}; var o = {}; Object.keys(STANDARD_GERAET).forEach(function (k) { o[k] = g[k] === undefined ? STANDARD_GERAET[k] : g[k]; }); return o; }
+  function gSetzen(k, v) { var g = G(); g[k] = v; lokal.set('geraet', g); if (k === 'scanner' && v) sitzung.set('scannerAn', true); }
+  // „Automatische Wiederverbindung“: Scanner beim nächsten Öffnen der App sofort wieder verwenden.
+  // Aus: der Scanner gilt nur für die laufende Sitzung und muss nach dem Öffnen wieder eingeschaltet werden.
+  function scannerAktiv() { var g = G(); return g.scanner && (g.autoVerbinden || sitzung.get('scannerAn') === true); }
+
   function ApiFehler(text, code) { var e = new Error(text); e.code = code; return e; }
   function api(aktion, daten, opt) {
     opt = opt || {};
@@ -68,8 +101,9 @@
       }, function (e) { if (timer) clearTimeout(timer); throw e.code ? e : ApiFehler('Server nicht erreichbar.', 'NETZ'); });
   }
 
-  /* ---------------- Navigation ---------------- */
-  var TITEL = { suche: 'Partie suchen', benutzer: 'Benutzerverwaltung', einstellungen: 'Einstellungen', fertig: 'Fotodokumentation' };
+  /* ================= Navigation ================= */
+  var TITEL = { suche: 'Partie suchen', benutzer: 'Benutzerverwaltung', einstellungen: 'Einstellungen', fertig: 'Fotodokumentation',
+                lpliste: 'Lieferantenprüfung', lp: 'Lieferantenprüfung', lpzettel: 'Wareneingabezettel scannen', mehrfach: 'Mehrfachprüfung' };
   var aktuelleSeite = 'laden';
   function zeige(name) {
     $$('.seite').forEach(function (s) { s.classList.toggle('aktiv', s.id === 's-' + name); });
@@ -79,6 +113,7 @@
     if (mitKopf) $('#kopfTitel').textContent = TITEL[name];
     var s = $('#s-' + name); if (s) s.scrollTop = 0;
     if (['start', 'login', 'laden'].indexOf(name) < 0 && verlaufTief === 0) { history.pushState({ s: 'unter' }, ''); verlaufTief = 1; }
+    scanner.seiteGewechselt();
   }
   // Eigene Verlaufseinträge, damit die Zurück-Geste (Android/Browser) innerhalb der App bleibt
   var verlaufTief = 0, popIgnorieren = 0;
@@ -92,23 +127,30 @@
   function zurueck(vonBrowser) {
     if (!$('#lightbox').hidden) { lightboxZu(); if (!vonBrowser && verlaufTief > 1) { popIgnorieren++; verlaufTief--; history.back(); } return; }
     if (!$('#dialog').hidden) { dialogZu(); if (vonBrowser) verlaufPush(); return; }
-    if (aktuelleSeite === 'frage') { if (vonBrowser) verlaufPush(); $('#btnNein').click(); return; }
-    if (aktuelleSeite === 'kamera' || aktuelleSeite === 'ergebnis') { ablaufAbbrechen(); return; }
+    if (vonBrowser && aktuelleSeite !== 'start' && aktuelleSeite !== 'login') verlaufPush();
+    if (aktuelleSeite === 'frage') { $('#btnNein').click(); return; }
+    if (aktuelleSeite === 'fotofrage') { dokuBeenden(); return; }
+    if (aktuelleSeite === 'kamera' || aktuelleSeite === 'ergebnis') { kameraZu(); return; }
+    if (aktuelleSeite === 'lp') { lpListeOeffnen(); return; }
+    if (aktuelleSeite === 'lpzettel') { lpOeffnen(LP.vorgang); return; }
+    if (aktuelleSeite === 'fertig' && doku && doku.opt.zurueck) { var z = doku.opt.zurueck; doku = null; z(); return; }
     if (aktuelleSeite !== 'start' && aktuelleSeite !== 'login') startseite();
   }
   function startseite() {
-    kamera.stopp(); ablauf = null; wachHalten(false);
+    kamera.stopp(); ablauf = null; doku = null; wachHalten(false);
+    if (scan) scan.beenden(null);
     zeige('start');
     if (verlaufTief > 0) { popIgnorieren++; history.go(-verlaufTief); verlaufTief = 0; }
     startFussAktualisieren();
+    startHinweise();
   }
 
-  /* ---------------- Dialoge ---------------- */
+  /* ================= Dialoge ================= */
   function dialog(html, beimOeffnen) {
     $('#dlgKarte').innerHTML = html; $('#dialog').hidden = false;
     if (beimOeffnen) beimOeffnen($('#dlgKarte'));
   }
-  function dialogZu() { $('#dialog').hidden = true; $('#dlgKarte').innerHTML = ''; }
+  function dialogZu() { $('#dialog').hidden = true; $('#dlgKarte').innerHTML = ''; scanner.fokus(); }
   $('#dialog').addEventListener('click', function (e) { if (e.target.id === 'dialog') dialogZu(); });
   function frage(titel, text, jaText, neinText) {
     return new Promise(function (res) {
@@ -117,47 +159,81 @@
     });
   }
 
-  /* ---------------- Anmeldung ---------------- */
+  /* ================= Anmeldung ================= */
   var setupModus = false;
   function abmelden(hinweis) {
-    Z.token = null; lokal.del('token');
-    kamera.stopp(); ablauf = null;
+    tokenSetzen(null);
+    kamera.stopp(); ablauf = null; doku = null;
+    if (scan) scan.beenden(null);
     loginZeigen(hinweis || 'Bitte anmelden');
   }
   function loginZeigen(hinweis) {
     document.body.classList.remove('admin');
+    var f = $('#formLogin');
     $('#loginHinweis').textContent = setupModus ? 'Ersteinrichtung: Lege jetzt den ersten Administrator an.' : (hinweis || 'Bitte anmelden');
     $('#setupName').hidden = !setupModus;
     $('#btnLogin').textContent = setupModus ? 'Administrator anlegen' : 'Anmelden';
-    $('#formLogin').passwort.autocomplete = setupModus ? 'new-password' : 'current-password';
+    f.passwort.autocomplete = setupModus ? 'new-password' : 'current-password';
+    f.merken.checked = merkenAn();
+    if (!f.benutzername.value && merkenAn() && lokal.get('login')) f.benutzername.value = lokal.get('login');
+    $('#btnZugangLoeschen').hidden = !lokal.get('login');
     $('#loginFehler').textContent = '';
     zeige('login');
+    // Browser mit Passwort-Speicher (Chrome, Edge): gespeicherte Zugangsdaten anbieten
+    if (!setupModus && merkenAn() && window.PasswordCredential && navigator.credentials && !f.passwort.value) {
+      navigator.credentials.get({ password: true, mediation: 'optional' }).then(function (c) {
+        if (c && c.password && aktuelleSeite === 'login') { f.benutzername.value = c.id; f.passwort.value = c.password; }
+      }).catch(function () {});
+    }
   }
   $('#formLogin').addEventListener('submit', function (e) {
     e.preventDefault();
     var f = e.target, b = $('#btnLogin');
     b.disabled = true; $('#loginFehler').textContent = '';
-    var daten = { benutzername: f.benutzername.value, passwort: f.passwort.value, name: f.name.value };
+    var merken = f.merken.checked;
+    lokal.set('merken', merken);
+    var daten = { benutzername: f.benutzername.value, passwort: f.passwort.value, name: f.name.value, merken: merken };
     api(setupModus ? 'ersteinrichtung' : 'anmelden', daten, { stumm: true }).then(function (d) {
-      setupModus = false; f.passwort.value = '';
+      setupModus = false;
+      if (merken) {
+        lokal.set('login', d.benutzer.benutzername);
+        if (window.PasswordCredential && navigator.credentials) {
+          try { navigator.credentials.store(new window.PasswordCredential({ id: d.benutzer.benutzername, password: f.passwort.value, name: d.benutzer.name })).catch(function () {}); } catch (x) {}
+        }
+      } else lokal.del('login');
+      f.passwort.value = '';
       angemeldet(d);
     }).catch(function (err) { $('#loginFehler').textContent = err.message; }).then(function () { b.disabled = false; });
   });
+  function zugangsdatenLoeschen() {
+    lokal.del('login'); lokal.set('merken', false);
+    $('#formLogin').benutzername.value = ''; $('#formLogin').passwort.value = '';
+    if (navigator.credentials && navigator.credentials.preventSilentAccess) navigator.credentials.preventSilentAccess().catch(function () {});
+    if (Z.token) { var t = Z.token; tokenSetzen(t); }   // Anmeldung gilt jetzt nur noch bis zum Schließen der App
+  }
+  $('#btnZugangLoeschen').addEventListener('click', function () {
+    zugangsdatenLoeschen();
+    $('#btnZugangLoeschen').hidden = true; $('#formLogin').merken.checked = false;
+    toast('Gespeicherte Zugangsdaten gelöscht.');
+  });
   function angemeldet(d) {
-    if (d.token) { Z.token = d.token; lokal.set('token', d.token); }
+    if (d.token) tokenSetzen(d.token);
     Z.benutzer = d.benutzer; lokal.set('benutzer', d.benutzer);
     Z.einst = d.einstellungen; lokal.set('einst', d.einstellungen);
     document.body.classList.toggle('admin', Z.benutzer.rolle === 'Administrator');
     $('#startBenutzer').textContent = Z.benutzer.name + (Z.benutzer.rolle === 'Administrator' ? ' · Administrator' : '');
-    startseite();
+    $('#kachelPruefText').textContent = A().mehrfachscan ? 'Mehrere Artikel nacheinander · Ware ↔ Zettel' : 'Ware ↔ Zettel vergleichen · fotografieren';
+    if (aktuelleSeite === 'laden' || aktuelleSeite === 'login') startseite(); else startHinweise();
     warteschlange.anstossen();
   }
 
-  /* ---------------- Startseite ---------------- */
+  /* ================= Startseite ================= */
   $$('.kachel').forEach(function (k) {
     k.addEventListener('click', function () {
       var z = k.dataset.ziel;
-      if (z === 'pruefung') pruefungStarten();
+      audioBereit();
+      if (z === 'pruefung') pruefungKachel();
+      else if (z === 'lieferant') lpListeOeffnen();
       else if (z === 'suche') sucheOeffnen();
       else if (z === 'benutzer') benutzerOeffnen();
       else if (z === 'einstellungen') einstellungenOeffnen();
@@ -166,16 +242,43 @@
   function startFussAktualisieren() {
     var heute = new Date().toDateString(), z = lokal.get('zaehler') || {};
     var n = z.tag === heute ? z.n : 0;
-    $('#startFuss').textContent = n ? 'Heute auf diesem Gerät: ' + n + (n === 1 ? ' Prüfung' : ' Prüfungen') : '';
+    $('#startFuss').textContent = n ? 'Heute auf diesem Gerät: ' + mehrzahl(n, 'Prüfung', 'Prüfungen') : '';
   }
   function zaehlerPlus() {
     var heute = new Date().toDateString(), z = lokal.get('zaehler') || {};
     lokal.set('zaehler', { tag: heute, n: (z.tag === heute ? z.n : 0) + 1 });
   }
+  /** Hinweise auf der Startseite: unterbrochene Arbeit fortsetzen, App installieren */
+  function startHinweise() {
+    var h = [], m = lokal.get('mehrfach'), o = lokal.get('dokuOffen');
+    if (m && m.items && m.items.length) h.push('<button class="hinweis" data-h="mehrfach">' + ICON.scanner + '<span><b>Mehrfachprüfung fortsetzen</b><small>' + mehrzahl(m.items.length, 'Artikel', 'Artikel') + ' in der Prüfliste</small></span></button>');
+    if (o && o.items && o.items.length) h.push('<button class="hinweis" data-h="doku">' + ICON.kamera + '<span><b>Fotodokumentation fortsetzen</b><small>' + mehrzahl(o.items.length, 'Artikel', 'Artikel') + ' noch ohne Fotos' + (o.lieferant ? ' · ' + esc(o.lieferant) : '') + '</small></span></button>');
+    var ios = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    var standalone = window.navigator.standalone === true || (window.matchMedia && matchMedia('(display-mode: standalone)').matches);
+    if (!standalone && !lokal.get('installAus')) {
+      if (installEreignis) h.push('<button class="hinweis leise-hinweis" data-h="install">' + ICON.haken + '<span><b>Als App installieren</b><small>Startet dann ohne Browserleisten</small></span></button>');
+      else if (ios) h.push('<div class="hinweis leise-hinweis"><svg viewBox="0 0 24 24"><path d="M12 3v12M7 8l5-5 5 5M5 13v7h14v-7"/></svg><span><b>Als App auf den Home-Bildschirm</b><small>In Safari unten auf „Teilen“ <svg viewBox="0 0 24 24" style="width:16px;height:16px;vertical-align:-3px"><path d="M12 3v12M7 8l5-5 5 5M5 13v7h14v-7"/></svg> tippen, dann „Zum Home-Bildschirm“.</small></span><button class="hinweis-zu" data-h="installzu" aria-label="Ausblenden">' + ICON.kreuz + '</button></div>');
+    }
+    $('#startHinweise').innerHTML = h.join('');
+    $$('#startHinweise [data-h]').forEach(function (b) {
+      b.onclick = function (e) {
+        e.stopPropagation();
+        var x = b.dataset.h;
+        if (x === 'mehrfach') mehrfachOeffnen();
+        if (x === 'doku') dokuFortsetzen();
+        if (x === 'installzu') { lokal.set('installAus', true); startHinweise(); }
+        if (x === 'install' && installEreignis) { installEreignis.prompt(); installEreignis.userChoice.then(function () { installEreignis = null; startHinweise(); }); }
+      };
+    });
+  }
+  var installEreignis = null;
+  window.addEventListener('beforeinstallprompt', function (e) { e.preventDefault(); installEreignis = e; if (aktuelleSeite === 'start') startHinweise(); });
+
   $('#btnMenue').addEventListener('click', function () {
     dialog('<h2>' + esc(Z.benutzer.name) + '</h2><p class="leise">' + esc(Z.benutzer.benutzername) + ' · ' + esc(Z.benutzer.rolle) + '</p>' +
       '<button class="menue-eintrag" data-m="pw"><svg viewBox="0 0 24 24"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 018 0v3"/></svg>Passwort ändern</button>' +
       '<button class="menue-eintrag" data-m="neu"><svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 11-2.3-5.7M20 4v5h-5"/></svg>App neu laden</button>' +
+      (lokal.get('login') ? '<button class="menue-eintrag" data-m="zugang"><svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>Gespeicherte Zugangsdaten löschen</button>' : '') +
       '<button class="menue-eintrag" data-m="aus"><svg viewBox="0 0 24 24"><path d="M15 4h4v16h-4M10 8l-4 4 4 4M6 12h10"/></svg>Abmelden</button>' +
       '<p class="leise" style="text-align:center;font-size:13px;margin-top:16px">Version ' + VERSION + '</p>',
       function (k) {
@@ -184,10 +287,11 @@
             var m = b.dataset.m; dialogZu();
             if (m === 'aus') warteschlange.anzahl().then(function (n) {
               if (!n) return abmelden('Abgemeldet.');
-              frage('Noch nicht alle Fotos gespeichert', n + ' Foto(s) werden noch hochgeladen. Sie bleiben auf dem Gerät und werden nach der nächsten Anmeldung dieses Benutzers gesendet.', 'Trotzdem abmelden').then(function (j) { if (j) abmelden('Abgemeldet.'); });
+              frage('Noch nicht alles gespeichert', n + ' Eintrag/Einträge (Fotos/Scans) werden noch gesendet. Sie bleiben auf dem Gerät und werden nach der nächsten Anmeldung dieses Benutzers gesendet.', 'Trotzdem abmelden').then(function (j) { if (j) abmelden('Abgemeldet.'); });
             });
             if (m === 'neu') location.reload();
             if (m === 'pw') passwortDialog();
+            if (m === 'zugang') { zugangsdatenLoeschen(); toast('Gespeicherte Zugangsdaten gelöscht. Beim nächsten Öffnen ist eine Anmeldung nötig.'); }
           };
         });
       });
@@ -200,14 +304,14 @@
         $('#pwAbbr', k).onclick = dialogZu;
         $('#fPw', k).onsubmit = function (e) {
           e.preventDefault();
-          api('eigenesPasswort', { alt: e.target.alt.value, neu: e.target.neu.value }).then(function (d) {
-            Z.token = d.token; lokal.set('token', d.token); dialogZu(); toast('Passwort geändert.');
+          api('eigenesPasswort', { alt: e.target.alt.value, neu: e.target.neu.value, merken: merkenAn() }).then(function (d) {
+            tokenSetzen(d.token); dialogZu(); toast('Passwort geändert.');
           }).catch(function (err) { $('#pwFehler').textContent = err.message; });
         };
       });
   }
 
-  /* ---------------- Bildschirm wach halten ---------------- */
+  /* ================= Bildschirm wach halten ================= */
   var wakeLock = null;
   function wachHalten(an) {
     try {
@@ -216,20 +320,22 @@
     } catch (e) {}
   }
   document.addEventListener('visibilitychange', function () {
-    if (document.visibilityState === 'visible' && ablauf) { wachHalten(true); if (aktuelleSeite === 'kamera') kamera.start().catch(function () {}); }
+    if (document.visibilityState === 'visible' && (ablauf || scan || doku)) { wachHalten(true); if (aktuelleSeite === 'kamera' && kamera.soll) kamera.start().catch(function () {}); }
+    if (document.visibilityState === 'visible') scanner.fokus();
   });
 
-  /* ---------------- Kamera ---------------- */
+  /* ================= Kamera ================= */
   var video = $('#video');
   var kamera = {
-    stream: null, track: null, zoomAn: false, lichtAn: false,
+    stream: null, track: null, zoomAn: false, lichtAn: false, soll: false,
     start: function () {
-      var self = this;
+      var self = this; self.soll = true;
       if (self.stream && self.track && self.track.readyState === 'live') { if (video.srcObject !== self.stream) video.srcObject = self.stream; return video.play().catch(function () {}); }
-      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return Promise.reject(new Error('Kamera wird von diesem Browser nicht unterstützt. Bitte „Code abfotografieren“ benutzen.'));
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return Promise.reject(new Error('Kamera wird von diesem Browser nicht unterstützt.'));
       return navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } } })
         .catch(function () { return navigator.mediaDevices.getUserMedia({ audio: false, video: true }); })
         .then(function (s) {
+          if (!self.soll) { s.getTracks().forEach(function (t) { t.stop(); }); return; }
           self.stream = s; self.track = s.getVideoTracks()[0];
           video.srcObject = s;
           try { self.track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(function () {}); } catch (e) {}
@@ -241,10 +347,11 @@
           $('#kamZoom').classList.remove('an'); $('#kamLicht').classList.remove('an');
           return video.play().catch(function () {});
         }, function (e) {
-          throw new Error(e && e.name === 'NotAllowedError' ? 'Kamera-Zugriff wurde nicht erlaubt. Bitte in den Einstellungen des Handys die Kamera für diese Seite erlauben.' : 'Kamera konnte nicht gestartet werden.');
+          throw new Error(e && e.name === 'NotAllowedError' ? 'Kamera-Zugriff wurde nicht erlaubt. Bitte in den Einstellungen des Geräts die Kamera für diese Seite erlauben.' : 'Kamera konnte nicht gestartet werden.');
         });
     },
     stopp: function () {
+      this.soll = false;
       if (this.stream) this.stream.getTracks().forEach(function (t) { t.stop(); });
       this.stream = null; this.track = null; video.srcObject = null;
     },
@@ -261,9 +368,16 @@
     kamera.track.applyConstraints({ advanced: [{ zoom: kamera.zoomAn ? Math.min(2, cap.zoom.max) : Math.max(1, cap.zoom.min) }] }).catch(function () {});
     this.classList.toggle('an', kamera.zoomAn);
   });
-  $('#kamZu').addEventListener('click', function () { ablaufAbbrechen(); });
+  $('#kamZu').addEventListener('click', function () { kameraZu(); });
+  /** X-Knopf oben links: im Scan → Scan beenden (der Ablauf entscheidet), in der Fotodokumentation → beenden */
+  function kameraZu() {
+    if (scan) { scan.beenden(null); return; }
+    if (doku) { dokuBeenden(); return; }
+    if (ablauf && ablauf.timer) clearTimeout(ablauf.timer);
+    startseite();
+  }
 
-  /* ---------------- Code-Erkennung (ZXing) ---------------- */
+  /* ================= Code-Erkennung (ZXing) ================= */
   var zxingBereit = null;
   function zxing() {
     if (!zxingBereit) {
@@ -287,27 +401,131 @@
     scanCtx.drawImage(quelle, 0, 0, scanCanvas.width, scanCanvas.height);
     return scanCtx.getImageData(0, 0, scanCanvas.width, scanCanvas.height);
   }
+  /* ================= Handscanner (USB / Bluetooth, Tastatur-Modus „HID“) =================
+     Handscanner „tippen“ den Code-Inhalt sehr schnell wie eine Tastatur und schließen mit Enter ab.
+     Die App erkennt solche schnellen Eingaben überall (ohne dass ein Feld angeklickt werden muss)
+     und gibt sie an die gerade offene Funktion weiter. Zeilenumbrüche innerhalb eines Codes
+     (mehrzeilige Aztec-Codes) werden zusammengehalten. */
+  var US_TASTEN = { Minus: ['-', '_'], Equal: ['=', '+'], BracketLeft: ['[', '{'], BracketRight: [']', '}'], Backslash: ['\\', '|'], Semicolon: [';', ':'],
+    Quote: ["'", '"'], Comma: [',', '<'], Period: ['.', '>'], Slash: ['/', '?'], Backquote: ['`', '~'], Space: [' ', ' '], IntlBackslash: ['<', '>'],
+    NumpadDecimal: ['.', '.'], NumpadAdd: ['+', '+'], NumpadSubtract: ['-', '-'], NumpadMultiply: ['*', '*'], NumpadDivide: ['/', '/'] };
+  var US_ZIFFERN_SHIFT = ')!@#$%^&*(';
+  function istTextfeld(el) {
+    if (!el || !el.tagName) return false;
+    if (el.isContentEditable || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT') return true;
+    return el.tagName === 'INPUT' && !/^(checkbox|radio|button|submit|reset|range|file|color|image)$/i.test(el.type || '');
+  }
+  var scanner = {
+    puffer: '', abstaende: [], letzteTaste: 0, timer: null, letzterScan: 0, letzterText: '', anzahl: 0, tempo: 0, test: null, senkeNoetig: lokal.get('senke') === true,
+    zeichen: function (e) {
+      if (e.key === 'Enter') return '\n';
+      if (e.key === 'Tab') return this.puffer ? '\n' : null;
+      if (G().layout === 'us' && e.code) {
+        var c = e.code, sh = e.shiftKey;
+        if (/^Key[A-Z]$/.test(c)) { var b = c.slice(3); return sh ? b : b.toLowerCase(); }
+        if (/^Digit[0-9]$/.test(c)) return sh ? US_ZIFFERN_SHIFT[+c.slice(5)] : c.slice(5);
+        if (/^Numpad[0-9]$/.test(c)) return c.slice(6);
+        if (US_TASTEN[c]) return US_TASTEN[c][sh ? 1 : 0];
+      }
+      return e.key && e.key.length === 1 ? e.key : null;
+    },
+    taste: function (e) {
+      if (!scannerAktiv() || e.ctrlKey || e.metaKey || e.altKey) return;
+      var a = e.target;
+      if (a && a.id !== 'scanSenke' && istTextfeld(a)) return;   // normales Tippen in ein Feld
+      if (e.key === 'Unidentified' || e.key === 'Process') { if (!this.senkeNoetig) { this.senkeNoetig = true; lokal.set('senke', true); this.fokus(); } return; }   // kommt über das Eingabefeld (siehe unten)
+      var jetzt = Date.now(), abstand = jetzt - this.letzteTaste;
+      if (abstand > 400) { this.puffer = ''; this.abstaende = []; }
+      var z = this.zeichen(e);
+      if (z === null) return;
+      if (!this.puffer && (z === '\n' || z === ' ')) return;    // Enter/Leertaste auf einem Knopf normal wirken lassen
+      e.preventDefault();
+      if (this.puffer) this.abstaende.push(abstand);
+      this.letzteTaste = jetzt;
+      this.puffer += z;
+      this.planen(z === '\n' ? 90 : 300);
+    },
+    planen: function (ms) { var self = this; clearTimeout(self.timer); self.timer = setTimeout(function () { self.abschluss(); }, ms); },
+    abschluss: function () {
+      var roh = this.puffer, abst = this.abstaende;
+      this.puffer = ''; this.abstaende = [];
+      var text = roh.replace(/\n+$/, '');
+      if (!text) return;
+      var mittel = abst.length ? abst.reduce(function (s, x) { return s + x; }, 0) / abst.length : 999;
+      // Nur schnelle Eingaben (Scanner) übernehmen; normales Tippen auf der Tastatur ignorieren
+      if (text.length < 3 || mittel > 70) return;
+      this.letzterScan = Date.now(); this.letzterText = text; this.anzahl++; this.tempo = Math.round(mittel);
+      if (this.test) { this.test(text); return; }
+      var ziel = this.ziel();
+      if (ziel) ziel(text);
+      else if (Z.token && aktuelleSeite !== 'login') { ton('warnung'); toast('Scan empfangen – bitte zuerst eine Funktion wählen (z. B. „Warenprüfung“).', true); }
+    },
+    /** Wohin geht ein Scan auf der aktuellen Seite? */
+    ziel: function () {
+      if (!$('#dialog').hidden && !this.test) return null;
+      if (scan) { var s = scan; return function (t) { if (s.aktiv && !s.pause) s.treffer(t, 'Handscanner'); }; }
+      if (aktuelleSeite === 'lpzettel') return function (t) { lpZettelCode(t, 'Handscanner'); };
+      if (aktuelleSeite === 'mehrfach') return function (t) { mehrfachScannen(t); };
+      if (aktuelleSeite === 'lp') return function (t) { lpScanAufUebersicht(t); };
+      if (aktuelleSeite === 'suche') return function (t) {
+        var r = PA.partieAusCode(t, Z.einst); if (r.fehler) { ton('schlecht'); toast(r.fehler, true); return; }
+        ton('piep'); suchen(r.pa);
+      };
+      return null;
+    },
+    /** Nur für Geräte, die Scanner-Tasten nicht direkt melden (manche Android-Geräte):
+        unsichtbares Feld fokussieren, damit die Eingaben dort ankommen. iPhone/iPad/PC brauchen das nicht. */
+    fokus: function () {
+      if (!this.senkeNoetig || !scannerAktiv() || !Z.token) return;
+      if (!$('#dialog').hidden || !$('#lightbox').hidden) return;
+      if (!this.ziel() && !this.test) return;
+      var a = document.activeElement;
+      if (a && a.id !== 'scanSenke' && istTextfeld(a)) return;
+      try { $('#scanSenke').focus({ preventScroll: true }); } catch (e) {}
+    },
+    seiteGewechselt: function () { var self = this; setTimeout(function () { self.fokus(); }, 60); },
+    status: function () {
+      if (!G().scanner) return { text: 'Aus – Handscanner-Eingaben werden ignoriert.', klasse: 'aus' };
+      if (!scannerAktiv()) return { text: 'Pausiert – „Automatische Wiederverbindung“ ist aus. Zum Verwenden „Handscanner verwenden“ aus- und wieder einschalten.', klasse: 'wartet' };
+      if (!this.letzterScan) return { text: 'Noch kein Scan empfangen. Scanner koppeln/einstecken und einen Code scannen.', klasse: 'wartet' };
+      var s = Math.round((Date.now() - this.letzterScan) / 1000);
+      return { text: 'Verbunden – letzter Scan vor ' + (s < 60 ? s + ' s' : Math.round(s / 60) + ' min') + ' (' + this.anzahl + ' Scans, ' + this.tempo + ' ms/Zeichen)', klasse: 'ok' };
+    }
+  };
+  document.addEventListener('keydown', function (e) { scanner.taste(e); }, true);
+  // Fallback für Geräte, die keine Tastencodes liefern: Eingaben über das unsichtbare Feld einsammeln
+  $('#scanSenke').addEventListener('input', function () {
+    var v = this.value; if (!v) return; this.value = '';
+    scanner.puffer += v; scanner.abstaende.push(10); scanner.letzteTaste = Date.now(); scanner.planen(300);
+  });
+  $('#scanSenke').addEventListener('keydown', function (e) { if (e.key === 'Enter' && scanner.puffer) { e.preventDefault(); scanner.planen(90); } });
+  $('#scanSenke').addEventListener('blur', function () { setTimeout(function () { if (document.activeElement === document.body || !document.activeElement) scanner.fokus(); }, 400); });
+  document.addEventListener('click', function () { setTimeout(function () { scanner.fokus(); }, 0); });
 
-  /**
-   * Scannt einen Code. pruefe(text) → {ok:true, wert} | {fehler, roh, trotzdem}
-   * Liefert Promise<{text, format, wert, manuell}> oder null bei Abbruch.
-   */
-  var scan = null;
+  /* ================= Scannen (Kamera oder Handscanner) =================
+     scanneCode(opt) – opt.pruefe(text) → {ok, wert} | {hinweis, trotzdem, wert} | {fehler, roh, trotzdem}
+     Liefert Promise<{text, format, wert, manuell}> | null (abgebrochen) | {fertig:true}.
+     Mit opt.fortlaufend(erg) bleibt der Scan offen und meldet jeden Code einzeln. */
+  var scan = null, kameraErzwungen = false;
+  function mitKamera() { return kameraErzwungen || G().kameraScan || !scannerAktiv(); }
   function scanneCode(opt) {
     return new Promise(function (resolve) {
       if (scan) scan.beenden(null);
-      var s = scan = { aktiv: true, pause: false, resolve: resolve, start: Date.now() };
+      var s = scan = { aktiv: true, pause: false, start: Date.now(), opt: opt, ignoriere: {} };
       s.beenden = function (erg) { if (!s.aktiv) return; s.aktiv = false; if (scan === s) scan = null; $('#kamMeldung').hidden = true; resolve(erg); };
       $('#kamSchritt').textContent = opt.schritt || '';
       $('#kamText').textContent = opt.text || 'Code scannen';
-      $('#scanRahmen').hidden = false; $('#scanRahmen').classList.remove('treffer');
+      $('#scanRahmen').classList.remove('treffer');
       $('#kamUntenScan').hidden = false; $('#kamUntenFoto').hidden = true;
       $('#scanErste').hidden = !opt.erste; $('#scanErste').textContent = opt.erste || '';
       $('#kamMeldung').hidden = true;
       $('#btnManuell').hidden = opt.ohneManuell === true;
+      $('#btnScanFertig').hidden = !opt.fertigText; $('#btnScanFertig').textContent = opt.fertigText || '';
+      scanInfo(opt.info || '');
+      if (!opt.ergebnisBleibt) kamErgebnisZu();
       zeige('kamera');
-      kamera.start().catch(function (e) { meldung(e.message); });
-
+      wachHalten(true);
+      kameraModus();
       function meldung(html, knoepfe) {
         var m = $('#kamMeldung');
         m.innerHTML = html + (knoepfe || '');
@@ -315,44 +533,54 @@
       }
       s.meldung = meldung;
       s.treffer = function (text, format, manuell) {
+        var jetzt = Date.now();
+        if (format !== 'Handscanner' && !manuell && s.ignoriere.text === text && jetzt < s.ignoriere.bis) return;   // Kamera sieht denselben Code noch
         var p = opt.pruefe(text);
+        var erg = { text: text, format: format, wert: p.wert, manuell: !!manuell, mehr: p.mehr };
         if (p.ok) {
           $('#kamMeldung').hidden = true;
-          ton('piep');
+          if (!opt.fortlaufend) ton('piep');
           $('#scanRahmen').classList.add('treffer');
-          setTimeout(function () { s.beenden({ text: text, format: format, wert: p.wert, manuell: !!manuell }); }, 180);
+          if (opt.fortlaufend) {
+            s.ignoriere = { text: text, bis: jetzt + 2500 };
+            setTimeout(function () { $('#scanRahmen').classList.remove('treffer'); }, 250);
+            opt.fortlaufend(erg);
+            return;
+          }
+          setTimeout(function () { s.beenden(erg); }, 180);
           return;
         }
         if (p.hinweis) {   // nicht blockierend: weiter scannen, Hinweis anzeigen
-          if (Date.now() - s.start < 1500) return;
+          if (format !== 'Handscanner' && jetzt - s.start < 1500) return;
           if (!$('#kamMeldung').hidden && s.hinweisText === text) return;
           s.hinweisText = text;
+          if (format === 'Handscanner') ton('warnung');
           meldung('<div>' + esc(p.hinweis) + '</div>', '<button class="btn btn-sekundaer" style="width:100%" data-k="trotzdem">' + esc(p.trotzdem) + '</button>');
-          $('#kamMeldung [data-k=trotzdem]').onclick = function () { $('#kamMeldung').hidden = true; s.beenden({ text: text, format: format, wert: p.wert, manuell: !!manuell }); };
+          $('#kamMeldung [data-k=trotzdem]').onclick = function () { $('#kamMeldung').hidden = true; if (opt.fortlaufend) opt.fortlaufend(erg); else s.beenden(erg); };
           return;
         }
         ton('schlecht');
         s.pause = true;
+        s.ignoriere = { text: text, bis: jetzt + 2500 };
         meldung('<div>' + esc(p.fehler) + '</div>' + (p.roh != null ? '<pre>' + esc(p.roh) + '</pre>' : ''),
           '<button class="btn btn-primaer btn-gross" data-k="weiter">Erneut scannen</button>' + (p.trotzdem ? '<button class="btn btn-sekundaer" style="width:100%" data-k="trotzdem">' + esc(p.trotzdem) + '</button>' : ''));
         $$('#kamMeldung [data-k]').forEach(function (b) {
           b.onclick = function () {
             $('#kamMeldung').hidden = true;
-            if (b.dataset.k === 'trotzdem') { s.beenden({ text: text, format: format, wert: p.wert, manuell: !!manuell }); return; }
-            setTimeout(function () { s.pause = false; }, 400);
+            if (b.dataset.k === 'trotzdem') { s.pause = false; if (opt.fortlaufend) opt.fortlaufend(erg); else s.beenden(erg); return; }
+            setTimeout(function () { s.pause = false; scanner.fokus(); }, 300);
           };
         });
       };
-      s.erneutPruefen = function () {};
 
-      var letzterFehlschlag = 0;
+      var zug = 0;
       (function schleife() {
         if (!s.aktiv) return;
         // kurze Ruhezeit nach dem Start, damit nicht der zuletzt gesehene Code sofort übernommen wird
-        if (s.pause || !kamera.bereit() || document.hidden || Date.now() - s.start < (opt.ruhe == null ? 700 : opt.ruhe)) { setTimeout(schleife, 120); return; }
+        if (s.pause || !mitKamera() || !kamera.bereit() || document.hidden || Date.now() - s.start < (opt.ruhe == null ? 700 : opt.ruhe)) { setTimeout(schleife, 120); return; }
         var w = video.videoWidth, h = video.videoHeight;
         // Abwechselnd ganzes Bild und vergrößerten Mittelteil lesen (kleine Codes)
-        var mitte = (letzterFehlschlag++ % 2 === 1);
+        var mitte = (zug++ % 2 === 1);
         var daten;
         if (mitte) {
           var k = Math.min(w, h) * 0.6;
@@ -367,6 +595,40 @@
       })();
     });
   }
+  /** Kamera oder Handscanner-Anzeige im Scan-Bildschirm */
+  function kameraModus() {
+    var k = mitKamera();
+    $('#scanPanel').hidden = k;
+    $('#scanRahmen').hidden = !k;
+    $('#btnStandbild').hidden = !k;
+    $('#btnKameraAn').hidden = k;
+    $('#btnKameraAus').hidden = !k;
+    $('#kamInfo').hidden = !k || !$('#kamInfo').innerHTML;
+    if (k) kamera.start().catch(function (e) { if (scan) scan.meldung('<div>' + esc(e.message) + '</div>', scannerAktiv() ? '<button class="btn btn-sekundaer" style="width:100%" onclick="this.parentNode.hidden=true">Mit Handscanner weiter</button>' : ''); });
+    else kamera.stopp();
+    scanner.fokus();
+  }
+  $('#btnKameraAn').addEventListener('click', function () { kameraErzwungen = true; kameraModus(); });
+  $('#btnKameraAus').addEventListener('click', function () { kameraErzwungen = false; gSetzen('scanner', true); gSetzen('kameraScan', false); kameraModus(); toast('Kamera aus – bereit für den Handscanner.'); });
+  $('#btnScanFertig').addEventListener('click', function () { if (scan) scan.beenden({ fertig: true }); });
+  function scanInfo(html) { $('#kamInfo').innerHTML = html || ''; $('#kamInfo').hidden = !html || !mitKamera(); $('#panelInfo').innerHTML = html || ''; }
+
+  /** Großes Ergebnis über dem Scan-Bild (grün / gelb / rot) */
+  var kamErgTimer = null;
+  function kamErgebnis(art, titel, gross, klein, dauer) {
+    var e = $('#kamErgebnis');
+    clearTimeout(kamErgTimer);
+    e.className = 'kam-ergebnis ' + art;
+    e.innerHTML = '<div class="ke-symbol">' + (art === 'gruen' ? ICON.haken : art === 'gelb' ? ICON.doppelt : ICON.kreuz) + '</div><div class="ke-titel">' + esc(titel) + '</div>' +
+      (gross ? '<div class="ke-gross">' + esc(gross) + '</div>' : '') + (klein ? '<div class="ke-klein">' + klein + '</div>' : '') +
+      (dauer ? '' : '<div class="ke-tipp">Tippen zum Schließen · weiter scannen</div>');
+    e.hidden = false;
+    void e.offsetWidth; e.classList.add('an');
+    if (dauer) kamErgTimer = setTimeout(kamErgebnisZu, dauer);
+  }
+  function kamErgebnisZu() { clearTimeout(kamErgTimer); $('#kamErgebnis').hidden = true; }
+  $('#kamErgebnis').addEventListener('click', kamErgebnisZu);
+
   // Standbild: Foto vom Code mit der Handy-Kamera (für kleine/schwierige Codes)
   $('#btnStandbild').addEventListener('click', function () { $('#dateiStandbild').value = ''; $('#dateiStandbild').click(); });
   $('#dateiStandbild').addEventListener('change', function () {
@@ -375,13 +637,11 @@
     s.meldung('<div class="spinner" style="margin:0 auto"></div><div style="margin-top:8px">Code wird gesucht …</div>');
     ladeBild(datei).then(function (bild) {
       var w = bild.width || bild.naturalWidth, h = bild.height || bild.naturalHeight;
-      return leseCodes(bildDatenAusQuelle(bild, w, h, 2400), true).then(function (r) {
-        if (!r.length) r = []; return r;
-      });
+      return leseCodes(bildDatenAusQuelle(bild, w, h, 2400), true);
     }).then(function (r) {
       $('#kamMeldung').hidden = true;
-      if (!r.length) { s.meldung('<div>Auf dem Foto wurde kein QR- oder Aztec-Code gefunden. Bitte näher herangehen und scharf fotografieren.</div>', '<button class="btn btn-primaer btn-gross" onclick="this.parentNode.hidden=true">OK</button>'); s.pause = false; return; }
-      s.pause = false; s.treffer(r[0].text, r[0].format);
+      if (!r || !r.length) { s.meldung('<div>Auf dem Foto wurde kein QR- oder Aztec-Code gefunden. Bitte näher herangehen und scharf fotografieren.</div>', '<button class="btn btn-primaer btn-gross" onclick="this.parentNode.hidden=true">OK</button>'); s.pause = false; return; }
+      s.pause = false; s.treffer(r[0].text, r[0].format, true);
     }).catch(function () { s.pause = false; s.meldung('<div>Foto konnte nicht gelesen werden.</div>', '<button class="btn btn-primaer btn-gross" onclick="this.parentNode.hidden=true">OK</button>'); });
   });
   $('#btnManuell').addEventListener('click', function () {
@@ -395,12 +655,15 @@
         $('#manAbbr', k).onclick = function () { dialogZu(); s.pause = false; };
         $('#fMan', k).onsubmit = function (e) {
           e.preventDefault(); dialogZu(); s.pause = false;
-          var t = PA.normPartie(inp.value);
-          if (/^[0-9]+$/.test(t)) t = (Z.einst.praefix || '') + t.replace(/^0+(?=[0-9])/, '');
-          s.treffer(t, 'manuell', true);
+          s.treffer(manuellePartie(inp.value), 'manuell', true);
         };
       });
   });
+  function manuellePartie(v) {
+    var t = PA.normPartie(v);
+    if (/^[0-9]+$/.test(t)) t = ((Z.einst && Z.einst.praefix) || '') + (Z.einst && Z.einst.nullenEntfernen === false ? t : t.replace(/^0+(?=[0-9])/, ''));
+    return t;
+  }
 
   function ladeBild(datei) {
     if (window.createImageBitmap) {
@@ -415,9 +678,6 @@
       img.onerror = rej; img.src = url;
     });
   }
-
-  /* ---------------- Warenprüfung ---------------- */
-  var ablauf = null;   // { id, ware, zettel, partie, fotos:[], info }
   function partiePruefer(sonst) {
     return function (text) {
       var r = PA.partieAusCode(text, Z.einst);
@@ -427,70 +687,294 @@
       return { ok: true, wert: r.pa };
     };
   }
-  function ablaufAbbrechen() {
-    if (scan) scan.beenden(null);
-    if (ablauf && ablauf.fotos && ablauf.fotos.length) { fertigZeigen(); return; }
-    startseite();
-  }
-  function pruefungStarten() {
-    audioBereit();
-    ablauf = { id: uuid(), fotos: [] };
-    wachHalten(true);
-    scanneCode({ schritt: 'Schritt 1 von 2 · Ware', text: 'Code auf der Ware scannen', pruefe: partiePruefer() }).then(function (w) {
-      if (!w) return startseite();
-      ablauf.ware = w;
+  /* ================= Warenprüfung: Ware ↔ Zettel ================= */
+  var ablauf = null;   // aktueller Artikel (Einzelprüfung bzw. Fotodokumentation)
+  var SCHRITT = { ware: { name: 'Ware', text: 'Code auf der Ware scannen', der: 'der Ware', auf: 'auf der Ware', die: 'die Ware' },
+                  zettel: { name: 'Zettel', text: 'Code auf dem Wareneingabezettel scannen', der: 'vom Zettel', auf: 'auf dem Wareneingabezettel', die: 'der Zettel' } };
+  function reihenfolge() { return A().zettelZuerst ? ['zettel', 'ware'] : ['ware', 'zettel']; }
+  function pruefungKachel() { if (A().mehrfachscan) mehrfachOeffnen(); else einzelPruefung(); }
+
+  /** Zwei Codes nacheinander scannen (Reihenfolge laut Einstellung). → {ware, zettel} | null | {fertig} | {abbruch2} */
+  function paarScannen(opt) {
+    var r = reihenfolge();
+    var p = scanneCode({ schritt: (opt.vorne || '') + 'Schritt 1 von 2 · ' + SCHRITT[r[0]].name, text: SCHRITT[r[0]].text, pruefe: partiePruefer(),
+                         fertigText: opt.fertigText, info: opt.info, ergebnisBleibt: opt.ergebnisBleibt });
+    if (opt.vorgabe) { var s0 = scan; setTimeout(function () { if (s0 && s0.aktiv) s0.treffer(opt.vorgabe, 'Handscanner'); }, 0); }
+    return p.then(function (a) {
+      if (!a || a.fertig) return a;
       return scanneCode({
-        schritt: 'Schritt 2 von 2 · Zettel', text: 'Code auf dem Wareneingabezettel scannen', erste: '✓ Ware: ' + w.wert,
-        pruefe: partiePruefer(function (text, r) {
-          if (text === w.text && !w.manuell) return { hinweis: 'Das ist noch der Code der Ware. Bitte jetzt den Code auf dem Wareneingabezettel scannen.', trotzdem: 'Es ist wirklich der Zettel – übernehmen', wert: r.pa };
+        schritt: (opt.vorne || '') + 'Schritt 2 von 2 · ' + SCHRITT[r[1]].name, text: SCHRITT[r[1]].text, erste: '✓ ' + SCHRITT[r[0]].name + ': ' + a.wert, info: opt.info,
+        pruefe: partiePruefer(function (text, res) {
+          if (text === a.text && !a.manuell) return { hinweis: 'Das ist noch der Code ' + SCHRITT[r[0]].der + '. Bitte jetzt den Code ' + SCHRITT[r[1]].auf + ' scannen.', trotzdem: 'Es ist wirklich ' + SCHRITT[r[1]].die + ' – übernehmen', wert: res.pa };
         })
-      }).then(function (z) {
-        if (!z) return startseite();
-        ablauf.zettel = z;
-        vergleichen();
+      }).then(function (b) {
+        if (!b) return { abbruch2: true };
+        if (b.fertig) return b;
+        var o = {}; o[r[0]] = a; o[r[1]] = b; return o;
       });
     });
   }
-  function vergleichen() {
-    var a = ablauf, gleich = PA.normPartie(a.ware.wert) === PA.normPartie(a.zettel.wert);
-    a.partie = gleich ? PA.normPartie(a.ware.wert) : null;
+  function vergleichSpeichern(id, ware, zettel, art) {
+    var gleich = PA.normPartie(ware.wert) === PA.normPartie(zettel.wert);
     zaehlerPlus();
     warteschlange.hinzufuegen({
-      typ: 'pruefung', clientId: a.id, erstellt: Date.now(),
-      daten: { pruefungId: a.id, zeit: new Date().toISOString(), ergebnis: gleich ? 'OK' : 'ABWEICHUNG',
-               codeWare: (a.ware.manuell ? '[manuell] ' : '') + a.ware.text, codeZettel: (a.zettel.manuell ? '[manuell] ' : '') + a.zettel.text,
-               paWare: a.ware.wert, paZettel: a.zettel.wert }
+      typ: 'pruefung', clientId: id, erstellt: Date.now(),
+      daten: { pruefungId: id, zeit: new Date().toISOString(), ergebnis: gleich ? 'OK' : 'ABWEICHUNG', art: art,
+               codeWare: (ware.manuell ? '[manuell] ' : '') + ware.text, codeZettel: (zettel.manuell ? '[manuell] ' : '') + zettel.text,
+               paWare: ware.wert, paZettel: zettel.wert }
     });
+    return gleich;
+  }
+
+  /* ---------- Einzelprüfung (Mehrfachscan ausgeschaltet) ---------- */
+  function einzelPruefung() {
+    audioBereit();
+    ablauf = { id: uuid() };
+    paarScannen({}).then(function (p) {
+      if (!p || p.abbruch2 || p.fertig) return startseite();
+      ablauf.ware = p.ware; ablauf.zettel = p.zettel;
+      einzelVergleich();
+    });
+  }
+  function einzelVergleich() {
+    var a = ablauf, gleich = vergleichSpeichern(a.id, a.ware, a.zettel, 'EINZEL');
+    a.partie = gleich ? PA.normPartie(a.ware.wert) : null;
     var s = $('#s-ergebnis');
     s.classList.remove('gruen', 'rot');
     void s.offsetWidth;
     s.classList.add(gleich ? 'gruen' : 'rot');
-    $('#ergSymbol').innerHTML = gleich ? '<svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>' : '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>';
+    $('#ergSymbol').innerHTML = gleich ? ICON.haken : ICON.kreuz;
     $('#ergTitel').textContent = gleich ? 'PARTIE STIMMT' : 'PARTIE STIMMT NICHT';
     $('#ergPartie').textContent = gleich ? a.partie : '';
     $('#ergPartie').hidden = !gleich;
     $('#ergVergleich').innerHTML = gleich ? '' : '<span>Ware:</span><b>' + esc(a.ware.wert) + '</b><span>Zettel:</span><b>' + esc(a.zettel.wert) + '</b>';
-    $('#ergInfo').textContent = gleich ? 'Fotodokumentation wird freigegeben …' : 'Keine Fotodokumentation möglich. Bitte Ware und Zettel prüfen und erneut scannen.';
+    var auto = A().fotoKameraAuto;
+    $('#ergInfo').textContent = gleich ? (auto ? 'Fotodokumentation wird freigegeben …' : 'FOTO HINZUFÜGEN?') : 'Keine Fotodokumentation möglich. Bitte Ware und Zettel prüfen und erneut scannen.';
     var fort = $('#ergFortschritt');
-    fort.classList.remove('laeuft'); fort.hidden = !gleich;
-    $('#ergKnoepfe').innerHTML = gleich
-      ? '<button class="btn btn-weiss btn-gross" id="ergWeiter">Fotos aufnehmen</button><button class="btn btn-durch" id="ergAbbr">Abbrechen</button>'
-      : '<button class="btn btn-weiss btn-gross" id="ergNochmal">Erneut scannen</button><button class="btn btn-durch" id="ergAbbr">Abbrechen</button>';
+    fort.classList.remove('laeuft'); fort.hidden = !(gleich && auto);
+    $('#ergKnoepfe').innerHTML = !gleich
+      ? '<button class="btn btn-weiss btn-gross" id="ergNochmal">Erneut scannen</button><button class="btn btn-durch" id="ergAbbr">Abbrechen</button>'
+      : auto ? '<button class="btn btn-weiss btn-gross" id="ergWeiter">Fotos aufnehmen</button><button class="btn btn-durch" id="ergAbbr">Abbrechen</button>'
+             : '<div class="frage-knoepfe"><button class="btn btn-ja btn-ja-weiss" id="ergWeiter">JA</button><button class="btn btn-nein btn-durch" id="ergOhne">NEIN</button></div>';
     zeige('ergebnis');
     ton(gleich ? 'gut' : 'schlecht');
-    $('#ergAbbr').onclick = function () { clearTimeout(a.timer); startseite(); };
-    if (!gleich) { $('#ergNochmal').onclick = function () { pruefungStarten(); }; return; }
-    a.info = null;
-    api('partieInfo', { partie: a.partie }, { timeout: 8000 }).then(function (i) {
-      a.info = i;
-      if (ablauf === a && aktuelleSeite === 'ergebnis') $('#ergInfo').textContent = i.vorhanden ? 'Partie bereits vorhanden (' + i.fotos + ' Foto' + (i.fotos === 1 ? '' : 's') + ') – neue Fotos werden ergänzt.' : 'Neue Partie – Fotodokumentation wird freigegeben.';
-    }).catch(function () {});
-    var los = function () { clearTimeout(a.timer); if (ablauf === a && aktuelleSeite === 'ergebnis') fotoModus(); };
+    if ($('#ergAbbr')) $('#ergAbbr').onclick = function () { clearTimeout(a.timer); startseite(); };
+    if (!gleich) { $('#ergNochmal').onclick = function () { einzelPruefung(); }; return; }
+    var item = { partie: a.partie, pruefungId: a.id };
+    var los = function () { clearTimeout(a.timer); if (ablauf === a && aktuelleSeite === 'ergebnis') dokuStarten([item], { quelle: 'einzel', direktKamera: true }); };
     $('#ergWeiter').onclick = los;
+    if ($('#ergOhne')) $('#ergOhne').onclick = function () { einzelPruefung(); };
+    api('partieInfo', { partie: a.partie }, { timeout: 8000 }).then(function (i) {
+      item.info = i;
+      if (ablauf === a && aktuelleSeite === 'ergebnis' && auto) $('#ergInfo').textContent = i.vorhanden ? 'Partie bereits vorhanden (' + mehrzahl(i.fotos, 'Foto', 'Fotos') + ') – neue Fotos werden ergänzt.' : 'Neue Partie – Fotodokumentation wird freigegeben.';
+    }).catch(function () {});
+    if (!auto) return;
     fort.style.setProperty('--dauer', '1.8s');
     requestAnimationFrame(function () { fort.classList.add('laeuft'); });
     a.timer = setTimeout(los, 1800);
   }
+
+  /* ---------- Mehrfachprüfung (Prüfliste ohne Lieferantenliste) ---------- */
+  function M() { return lokal.get('mehrfach'); }
+  function mSichern(m) { if (m && m.items.length) lokal.set('mehrfach', m); else lokal.del('mehrfach'); }
+  function mNeu() { return { id: uuid(), items: [], sofort: A().sofortFoto, start: Date.now() }; }
+  function mehrfachOeffnen() {
+    var m = M() || mNeu();
+    if (!M()) lokal.set('mehrfach', m);
+    ablauf = null; doku = null;
+    mehrfachZeichnen(m);
+    zeige('mehrfach');
+    kamera.stopp();
+  }
+  function mZaehler(m) {
+    var g = 0, r = 0, d = 0, f = 0;
+    m.items.forEach(function (x) { if (x.art === 'gruen') { g++; if (x.dokumentiert) f++; } else if (x.art === 'gelb') d++; else r++; });
+    return { gruen: g, rot: r, doppelt: d, foto: f, offen: g - f };
+  }
+  function mInfoHtml(m) { var z = mZaehler(m); return '<b class="t-gruen">✓ ' + z.gruen + '</b> geprüft · <b class="t-rot">✗ ' + z.rot + '</b> falsch' + (z.doppelt ? ' · <b class="t-gelb">' + z.doppelt + '</b> doppelt' : ''); }
+  function mehrfachZeichnen(m) {
+    var z = mZaehler(m);
+    $('#mfSofort').checked = !!m.sofort;
+    $('#mfZahlen').innerHTML = '<div class="zahl"><b class="t-gruen">' + z.gruen + '</b><small>Geprüft ✓</small></div><div class="zahl"><b class="t-rot">' + z.rot + '</b><small>Falsch ✗</small></div>' +
+      '<div class="zahl"><b>' + z.foto + '</b><small>Mit Foto</small></div><div class="zahl"><b>' + z.offen + '</b><small>Foto offen</small></div>';
+    $('#btnMfFertig').disabled = !z.gruen;
+    $('#btnMfLeeren').hidden = !m.items.length;
+    $('#mfListe').innerHTML = m.items.length ? m.items.slice().reverse().map(function (x, i) {
+      var nr = m.items.length - i;
+      var st = x.art === 'gruen' ? (x.dokumentiert ? '<span class="status ok">✓ ' + (x.fotos ? mehrzahl(x.fotos, 'Foto', 'Fotos') : 'ohne Foto') + '</span>' : '<span class="status ok">✓ geprüft</span>')
+        : x.art === 'gelb' ? '<span class="status wartet">doppelt</span>' : '<span class="status fehler">✗ stimmt nicht</span>';
+      return '<li class="pl-zeile ' + x.art + '"><span class="pl-nr">' + nr + '</span><span class="pl-text"><b>' + esc(x.art === 'rot' ? x.paWare + ' ≠ ' + x.paZettel : x.partie) + '</b><small>' + uhrzeit(x.zeit) + (x.art === 'rot' ? ' · Ware ' + esc(x.paWare) + ', Zettel ' + esc(x.paZettel) : '') + '</small></span>' + st + '</li>';
+    }).join('') : '<li class="leer">Noch keine Artikel geprüft.<br>Tippe auf „Artikel scannen“' + (scannerAktiv() ? ' oder scanne direkt mit dem Handscanner' : '') + '.</li>';
+  }
+  $('#mfSofort').addEventListener('change', function () { var m = M() || mNeu(); m.sofort = this.checked; lokal.set('mehrfach', m); });
+  $('#btnMfScan').addEventListener('click', function () { audioBereit(); mehrfachSchleife(); });
+  $('#btnMfFertig').addEventListener('click', function () { mehrfachFertig(); });
+  $('#btnMfLeeren').addEventListener('click', function () {
+    frage('Prüfliste leeren?', 'Die Prüfungen bleiben zentral gespeichert. Nur die Liste auf diesem Gerät wird geleert.', 'Leeren').then(function (j) {
+      if (!j) return; lokal.set('mehrfach', mNeu()); mehrfachZeichnen(M());
+    });
+  });
+  function mehrfachScannen(text) { audioBereit(); mehrfachSchleife(text); }
+  function mehrfachSchleife(vorgabe) {
+    var m = M() || mNeu();
+    paarScannen({ vorne: 'Artikel ' + (m.items.length + 1) + ' · ', fertigText: 'FERTIG', info: mInfoHtml(m), ergebnisBleibt: true, vorgabe: vorgabe }).then(function (p) {
+      if (!p || p.abbruch2) { mehrfachOeffnen(); return; }
+      if (p.fertig) { mehrfachFertig(); return; }
+      var e = mehrfachEintragen(p.ware, p.zettel);
+      var mm = M();
+      if (e.art === 'gruen') {
+        kamErgebnis('gruen', 'PARTIE STIMMT', e.partie, 'Artikel ' + mm.items.length + ' · ' + mInfoHtml(mm), mm.sofort ? 1000 : 1500);
+        ton('gut');
+        if (mm.sofort) {
+          setTimeout(function () {
+            dokuStarten([{ partie: e.partie, pruefungId: e.pruefungId, mfId: e.id }], { quelle: 'sofort', direktKamera: undefined, danach: function () { mehrfachSchleife(); } });
+          }, 1000);
+          return;
+        }
+      } else if (e.art === 'gelb') {
+        kamErgebnis('gelb', 'SCHON GEPRÜFT', e.partie, 'Diese Partie ist bereits in der Prüfliste – wird nicht doppelt gezählt.', 2500);
+        ton('warnung');
+      } else {
+        kamErgebnis('rot', 'PARTIE STIMMT NICHT', '', '<span class="ke-vgl">Ware <b>' + esc(e.paWare) + '</b> · Zettel <b>' + esc(e.paZettel) + '</b></span>Bitte prüfen und erneut scannen.');
+        ton('schlecht');
+      }
+      mehrfachSchleife();
+    });
+  }
+  function mehrfachEintragen(ware, zettel) {
+    var m = M() || mNeu(), id = uuid();
+    var gleich = vergleichSpeichern(id, ware, zettel, 'MEHRFACH');
+    var partie = PA.normPartie(ware.wert);
+    var schon = gleich && m.items.some(function (x) { return x.art === 'gruen' && x.partie === partie; });
+    var e = { id: id, pruefungId: id, zeit: new Date().toISOString(), paWare: ware.wert, paZettel: zettel.wert, partie: gleich ? partie : '',
+              art: gleich ? (schon ? 'gelb' : 'gruen') : 'rot', fotos: 0, dokumentiert: false };
+    m.items.push(e); lokal.set('mehrfach', m);
+    return e;
+  }
+  function mehrfachFertig() {
+    var m = M(); if (!m) return startseite();
+    var offen = m.items.filter(function (x) { return x.art === 'gruen' && !x.dokumentiert; });
+    if (!offen.length) {
+      lokal.del('mehrfach');
+      toast(m.items.length ? 'Alle geprüften Artikel sind dokumentiert.' : 'Keine Artikel geprüft.');
+      dokuStarten([], { quelle: 'mehrfach', vorher: m.items.filter(function (x) { return x.art === 'gruen'; }) });
+      return;
+    }
+    var erledigt = m.items.filter(function (x) { return x.art === 'gruen' && x.dokumentiert; });
+    lokal.del('mehrfach');   // Prüfungen abgeschlossen – offene Fotos laufen über die Fotodokumentation (fortsetzbar)
+    dokuStarten(offen.map(function (x) { return { partie: x.partie, pruefungId: x.pruefungId }; }), { quelle: 'mehrfach', direktKamera: A().kameraNachScans, vorher: erledigt });
+  }
+  function mErledigt(mfId, fotos) {
+    var m = M(); if (!m) return;
+    m.items.forEach(function (x) { if (x.id === mfId) { x.dokumentiert = true; x.fotos = fotos; } });
+    lokal.set('mehrfach', m);
+  }
+
+  /* ================= Fotodokumentation ================= */
+  var fotoLokal = {};   // Partien mit Fotos aus dieser Sitzung (noch nicht in den Server-Zahlen)
+  var doku = null;   // { items:[{partie, pruefungId, vorgang, lieferant, fotos:[], info}], i, opt }
+  function dokuStarten(items, opt) {
+    opt = opt || {};
+    doku = { items: items.map(function (x) { return { partie: x.partie, pruefungId: x.pruefungId || uuid(), vorgang: x.vorgang || opt.vorgang || '', lieferant: x.lieferant || opt.lieferant || '', mfId: x.mfId, info: x.info || null, fotos: [] }; }), i: 0, opt: opt };
+    wachHalten(true);
+    if (!doku.items.length) return dokuAbschluss();
+    dokuSichern();
+    dokuArtikel(opt.direktKamera);
+  }
+  function dokuArtikel(direkt) {
+    var it = doku && doku.items[doku.i]; if (!it) return dokuAbschluss();
+    ablauf = it;
+    if (!it.info) api('partieInfo', { partie: it.partie }, { timeout: 8000 }).then(function (i) { it.info = i; if (aktuelleSeite === 'fotofrage' && ablauf === it) fotoFrageZeichnen(); }).catch(function () {});
+    var kameraSofort = direkt === undefined ? A().fotoKameraAuto : direkt;
+    if (kameraSofort) fotoModus(); else fotoFrageZeigen();
+  }
+  function dokuPosText() { return doku && doku.items.length > 1 ? 'Artikel ' + (doku.i + 1) + ' von ' + doku.items.length : ''; }
+  function fotosBisher(it) { return (it.info && it.info.fotos ? it.info.fotos : 0) + it.fotos.length; }
+  function fotoFrageZeigen() { fotoFrageZeichnen(); zeige('fotofrage'); kamera.stopp(); }
+  function fotoFrageZeichnen() {
+    var it = ablauf;
+    $('#ffPos').textContent = dokuPosText() || 'Fotodokumentation';
+    $('#ffPartie').textContent = it.partie;
+    $('#ffInfo').textContent = (it.lieferant ? it.lieferant + ' · ' : '') + (fotosBisher(it) ? 'Bereits ' + mehrzahl(fotosBisher(it), 'Foto', 'Fotos') : 'Noch keine Fotos');
+    $('#btnFfSpaeter').hidden = !A().fotoSpaeter;
+  }
+  $('#btnFfJa').addEventListener('click', function () { fotoModus(); });
+  $('#btnFfNein').addEventListener('click', function () { dokuNaechster(); });
+  $('#btnFfSpaeter').addEventListener('click', function () { dokuSpaeter(); });
+  function dokuNaechster() {
+    var it = doku && doku.items[doku.i]; if (!it) return dokuAbschluss();
+    it.fertig = true;
+    if (it.mfId) mErledigt(it.mfId, it.fotos.length);
+    doku.i++;
+    dokuSichern();
+    if (doku.i >= doku.items.length) return dokuAbschluss();
+    dokuArtikel();
+  }
+  /** Offene Artikel auf dem Gerät merken, damit die Dokumentation fortgesetzt werden kann */
+  function dokuSichern() {
+    if (!doku) return;
+    var rest = doku.items.slice(doku.i).filter(function (x) { return !x.fertig; });
+    if (doku.opt.quelle === 'sofort' && !A().fotoSpaeter) rest = [];
+    if (rest.length && A().fotoSpaeter) lokal.set('dokuOffen', { items: rest.map(function (x) { return { partie: x.partie, pruefungId: x.pruefungId, vorgang: x.vorgang, lieferant: x.lieferant }; }), lieferant: doku.opt.lieferant || '', vorgang: doku.opt.vorgang || '' });
+    else lokal.del('dokuOffen');
+  }
+  function dokuFortsetzen() {
+    var o = lokal.get('dokuOffen'); if (!o || !o.items.length) return;
+    dokuStarten(o.items, { quelle: 'offen', lieferant: o.lieferant, vorgang: o.vorgang, zurueck: o.vorgang ? function () { lpOeffnen(o.vorgang); } : null });
+  }
+  /** „Später fortsetzen“: offene Artikel bleiben gemerkt */
+  function dokuSpaeter() {
+    if (!doku) return startseite();
+    var rest = doku.items.slice(doku.i).length;
+    doku.pausiert = true;
+    dokuSichern();
+    toast(rest ? mehrzahl(rest, 'Artikel', 'Artikel') + ' für später gemerkt – auf der Startseite fortsetzen.' : 'Fotodokumentation beendet.');
+    if (doku.opt.danach) { var d = doku.opt.danach; doku = null; ablauf = null; d(); return; }
+    dokuAbschluss();
+  }
+  /** X während der Fotodokumentation */
+  function dokuBeenden() {
+    if (!doku) return startseite();
+    if (doku.opt.danach) { dokuNaechster(); return; }      // Sofort-Foto: zurück zum Scannen
+    if (A().fotoSpaeter && doku.i < doku.items.length) return dokuSpaeter();
+    doku.i = doku.items.length; lokal.del('dokuOffen'); dokuAbschluss();
+  }
+  function dokuAbschluss() {
+    var d = doku; if (!d) return startseite();
+    if (d.opt.danach && !d.pausiert) { lokal.del('dokuOffen'); doku = null; ablauf = null; d.opt.danach(); return; }
+    if (!d.pausiert) lokal.del('dokuOffen');
+    kamera.stopp();
+    var einzel = d.opt.quelle === 'einzel';
+    $('#fertigTitel').textContent = einzel && d.items[0] ? 'Partie ' + d.items[0].partie + ' abgeschlossen' : d.pausiert ? 'Fotodokumentation pausiert' : 'Fotodokumentation abgeschlossen';
+    $('#btnNaechste').innerHTML = '<svg viewBox="0 0 24 24"><path d="M3 7V4h3M18 4h3v3M21 17v3h-3M6 20H3v-3"/><path d="M8 12h8M13 9l3 3-3 3"/></svg>' +
+      (d.opt.vorgang && d.opt.zurueck ? 'Zurück zur Lieferantenprüfung' : d.opt.quelle === 'mehrfach' ? 'Neue Mehrfachprüfung' : 'Nächste Partie prüfen');
+    fertigListe();
+    zeige('fertig');
+  }
+  function fertigListe() {
+    var d = doku; if (!d) return;
+    var fotos = [], html = [];
+    d.items.forEach(function (it) { fotos = fotos.concat(it.fotos); });
+    var ok = fotos.filter(function (f) { return f.status === 'ok'; }).length;
+    var mehr = d.items.length > 1 || (d.opt.vorher && d.opt.vorher.length);
+    $('#fertigInfo').textContent = (mehr ? mehrzahl(d.items.length + (d.opt.vorher ? d.opt.vorher.length : 0), 'Artikel', 'Artikel') + ' · ' : '') + mehrzahl(fotos.length, 'Foto', 'Fotos') + (fotos.length ? ' · ' + (ok === fotos.length ? 'alle zentral gespeichert ✓' : ok + ' von ' + fotos.length + ' gespeichert – der Rest wird automatisch hochgeladen') : '');
+    (d.opt.vorher || []).forEach(function (x) { html.push('<li class="fl-kopf"><b>' + esc(x.partie) + '</b><span class="leise">' + (x.fotos ? mehrzahl(x.fotos, 'Foto', 'Fotos') + ' (schon dokumentiert)' : 'ohne Foto') + '</span></li>'); });
+    d.items.forEach(function (it, i) {
+      if (mehr) html.push('<li class="fl-kopf"><b>' + esc(it.partie) + '</b><span class="leise">' + (it.fotos.length ? mehrzahl(it.fotos.length, 'Foto', 'Fotos') : (i >= d.i && d.pausiert ? 'offen – später fortsetzen' : 'ohne Foto')) + '</span></li>');
+      it.fotos.forEach(function (f) {
+        var st = f.status === 'ok' ? '<span class="status ok">✓ gespeichert</span>' : f.status === 'fehler' ? '<span class="status fehler">Fehler</span>' : '<span class="status wartet">wird gespeichert …</span>';
+        html.push('<li><img src="' + f.vorschau + '" alt=""><span class="n">' + esc(f.name) + '</span>' + st + '</li>');
+      });
+    });
+    $('#fertigListe').innerHTML = html.join('');
+  }
+  $('#btnNaechste').addEventListener('click', function () {
+    var d = doku; doku = null; ablauf = null;
+    if (d && d.opt.vorgang && d.opt.zurueck) return d.opt.zurueck();
+    if (d && d.opt.quelle === 'mehrfach') { lokal.set('mehrfach', mNeu()); return mehrfachOeffnen(); }
+    pruefungKachel();
+  });
+  $('#btnZurStart').addEventListener('click', function () { startseite(); });
 
   /* ---------------- Fotos ---------------- */
   function voraussichtlicherName(a, n) {
@@ -501,13 +985,15 @@
   function fotoModus() {
     var a = ablauf; if (!a || !a.partie) return startseite();
     if (scan) scan.beenden(null);
-    $('#scanRahmen').hidden = true; $('#scanErste').hidden = true; $('#kamMeldung').hidden = true;
+    kamErgebnisZu();
+    $('#scanRahmen').hidden = true; $('#scanErste').hidden = true; $('#kamMeldung').hidden = true; $('#scanPanel').hidden = true; $('#kamInfo').hidden = true;
     $('#kamUntenScan').hidden = true; $('#kamUntenFoto').hidden = false;
-    $('#kamSchritt').textContent = 'Fotodokumentation';
+    $('#btnGalerie').hidden = !A().fotoManuell;
+    $('#kamSchritt').textContent = 'Fotodokumentation' + (dokuPosText() ? ' · ' + dokuPosText() : '');
     $('#kamText').textContent = a.partie;
-    $('#fotoZaehler').textContent = a.fotos.length ? a.fotos.length + ' gespeichert' : '';
+    $('#fotoZaehler').textContent = a.fotos.length ? a.fotos.length + ' aufgenommen' : (fotosBisher(a) ? 'bisher ' + fotosBisher(a) : '');
     zeige('kamera');
-    kamera.start().catch(function (e) { toast(e.message, true); });
+    kamera.start().catch(function (e) { toast(e.message + ' Bitte „Handy-Kamera“ benutzen.', true); });
   }
   function bildVerarbeiten(quelle, w, h) {
     var e = Z.einst || {}, max = e.fotoMaxPixel || 2000, q = e.fotoQualitaet || 0.85;
@@ -521,24 +1007,35 @@
     return { bild: bild, vorschau: v.toDataURL('image/jpeg', 0.7), aufnahme: new Date().toISOString() };
   }
   var offenesFoto = null;
-  $('#btnAusloeser').addEventListener('click', function () {
-    if (!kamera.bereit() || !ablauf) return;
+  $('#btnAusloeser').addEventListener('click', function ausloesen(e, versuch) {
+    if (!ablauf || aktuelleSeite !== 'kamera') return;
+    if (!kamera.bereit()) {      // Kamera startet noch: Foto aufnehmen, sobald sie bereit ist
+      versuch = versuch || 0;
+      if (versuch === 0) toast('Kamera startet …');
+      if (versuch < 40) setTimeout(function () { ausloesen(null, versuch + 1); }, 100);
+      return;
+    }
     var b = $('#blitz'); b.classList.remove('an'); void b.offsetWidth; b.classList.add('an');
     ton('piep');
     offenesFoto = bildVerarbeiten(video, video.videoWidth, video.videoHeight);
     frageZeigen();
   });
   $('#btnSystemKamera').addEventListener('click', function () { $('#dateiSystemFoto').value = ''; $('#dateiSystemFoto').click(); });
-  $('#dateiSystemFoto').addEventListener('change', function () {
+  $('#btnGalerie').addEventListener('click', function () { $('#dateiGalerie').value = ''; $('#dateiGalerie').click(); });
+  function dateiAlsFoto() {
     var datei = this.files && this.files[0]; if (!datei || !ablauf) return;
     ladeBild(datei).then(function (img) {
       offenesFoto = bildVerarbeiten(img, img.width || img.naturalWidth, img.height || img.naturalHeight);
       frageZeigen();
     }).catch(function () { toast('Foto konnte nicht gelesen werden.', true); });
-  });
+  }
+  $('#dateiSystemFoto').addEventListener('change', dateiAlsFoto);
+  $('#dateiGalerie').addEventListener('change', dateiAlsFoto);
   function frageZeigen() {
+    var a = ablauf;
     $('#frageBild').src = offenesFoto.vorschau;
-    $('#frageName').textContent = voraussichtlicherName(ablauf, ablauf.fotos.length);
+    $('#frageName').textContent = voraussichtlicherName(a, a.fotos.length);
+    $('#frageInfo').textContent = [a.lieferant, dokuPosText(), 'Foto ' + (a.fotos.length + 1) + (fotosBisher(a) ? ' (bisher ' + fotosBisher(a) + ')' : '')].filter(Boolean).join(' · ');
     zeige('frage');
   }
   function fotoUebernehmen() {
@@ -546,35 +1043,302 @@
     if (!a || !f) return;
     var eintrag = { clientId: uuid(), name: voraussichtlicherName(a, a.fotos.length), vorschau: f.vorschau, status: 'wartet' };
     a.fotos.push(eintrag);
+    if (a.vorgang) fotoLokal[a.vorgang + '|' + a.partie] = true;
     warteschlange.hinzufuegen({
       typ: 'foto', clientId: eintrag.clientId, erstellt: Date.now(), benutzerId: Z.benutzer.id, token: Z.token,
-      daten: { partie: a.partie, pruefungId: a.id, aufnahme: f.aufnahme, bild: f.bild.split(',')[1], vorschau: f.vorschau.split(',')[1] }
+      daten: { partie: a.partie, pruefungId: a.pruefungId || a.id, vorgang: a.vorgang || '', aufnahme: f.aufnahme, bild: f.bild.split(',')[1], vorschau: f.vorschau.split(',')[1] }
     });
   }
   $('#btnJa').addEventListener('click', function () { fotoUebernehmen(); fotoModus(); });
-  $('#btnNein').addEventListener('click', function () { fotoUebernehmen(); fertigZeigen(); });
+  $('#btnNein').addEventListener('click', function () { fotoUebernehmen(); if (doku) dokuNaechster(); else startseite(); });
   $('#btnVerwerfen').addEventListener('click', function () { offenesFoto = null; fotoModus(); });
-
-  function fertigZeigen() {
-    var a = ablauf; if (!a) return startseite();
-    if (scan) scan.beenden(null);
-    $('#fertigTitel').textContent = 'Partie ' + a.partie + ' abgeschlossen';
-    fertigListe();
-    zeige('fertig');
+  /* ================= Lieferantenprüfung ================= */
+  var LP = { vorgang: null, daten: null, offen: [], liste: lokal.get('lpListe') || [], filter: 'offen', tab: 'liste', timer: null };
+  function lpListeOeffnen() {
+    LP.vorgang = null; doku = null; ablauf = null; kamera.stopp();
+    zeige('lpliste');
+    lpListeZeichnen();
+    api('lpListe').then(function (d) { LP.liste = d.liste; lokal.set('lpListe', d.liste.slice(0, 200)); if (aktuelleSeite === 'lpliste') lpListeZeichnen(); })
+      .catch(function (e) { if (aktuelleSeite === 'lpliste' && !LP.liste.length) $('#lpListe').innerHTML = '<div class="leer">' + esc(e.message) + '</div>'; });
   }
-  function fertigListe() {
-    var a = ablauf; if (!a) return;
-    var ok = a.fotos.filter(function (f) { return f.status === 'ok'; }).length;
-    $('#fertigInfo').textContent = a.fotos.length + ' Foto' + (a.fotos.length === 1 ? '' : 's') + ' · ' + (ok === a.fotos.length ? 'alle zentral gespeichert ✓' : ok + ' von ' + a.fotos.length + ' gespeichert – der Rest wird automatisch hochgeladen');
-    $('#fertigListe').innerHTML = a.fotos.map(function (f) {
-      var st = f.status === 'ok' ? '<span class="status ok">✓ gespeichert</span>' : f.status === 'fehler' ? '<span class="status fehler">Fehler</span>' : '<span class="status wartet">wird gespeichert …</span>';
-      return '<li><img src="' + f.vorschau + '" alt=""><span class="n">' + esc(f.name) + '</span>' + st + '</li>';
-    }).join('');
+  function lpListeZeichnen() {
+    var such = ($('#lpSuche').value || '').toLowerCase();
+    $$('#lpFilter button').forEach(function (b) { b.classList.toggle('an', b.dataset.f === LP.filter); });
+    var l = LP.liste.filter(function (x) {
+      if (LP.filter === 'offen' && x.status === 'abgeschlossen') return false;
+      return !such || (x.lieferant + ' ' + x.bezeichnung + ' ' + x.vorgang + ' ' + tagDe(x.datum) + ' ' + x.bemerkung).toLowerCase().indexOf(such) >= 0;
+    });
+    $('#lpListe').innerHTML = l.length ? l.map(function (x) {
+      var proz = x.erwartet ? Math.round(100 * x.geprueft / x.erwartet) : 0;
+      return '<button class="lp-karte' + (x.status === 'abgeschlossen' ? ' zu' : '') + '" data-v="' + esc(x.vorgang) + '">' +
+        '<div class="lpk-oben"><b>' + esc(x.lieferant) + '</b><span>' + esc(tagDe(x.datum)) + '</span></div>' +
+        '<div class="lpk-mitte">' + esc(x.bezeichnung) + ' · <span class="leise">' + esc(x.vorgang) + '</span>' + (x.status === 'abgeschlossen' ? ' <span class="marke">abgeschlossen</span>' : '') + '</div>' +
+        '<div class="balken"><i style="width:' + proz + '%"></i></div>' +
+        '<div class="lpk-unten"><span class="t-gruen">✓ ' + x.geprueft + ' / ' + x.erwartet + ' geprüft</span>' + (x.offen ? '<span>' + x.offen + ' offen</span>' : '') + (x.abweichungen ? '<span class="t-rot">✗ ' + x.abweichungen + ' falsch</span>' : '') + '</div></button>';
+    }).join('') : '<div class="leer">' + (LP.liste.length ? 'Keine passende Lieferantenprüfung.' : 'Noch keine Lieferantenprüfung angelegt.') + '</div>';
+    $$('#lpListe .lp-karte').forEach(function (b) { b.onclick = function () { lpOeffnen(b.dataset.v); }; });
   }
-  $('#btnNaechste').addEventListener('click', function () { pruefungStarten(); });
-  $('#btnZurStart').addEventListener('click', function () { startseite(); });
+  $('#lpSuche').addEventListener('input', lpListeZeichnen);
+  $$('#lpFilter button').forEach(function (b) { b.addEventListener('click', function () { LP.filter = b.dataset.f; lpListeZeichnen(); }); });
+  $('#btnLpNeu').addEventListener('click', function () { lpDialog(null); });
 
-  /* ---------------- Warteschlange (nichts geht verloren) ---------------- */
+  function lpDialog(lp) {
+    var neu = !lp; lp = lp || { lieferant: '', datum: heuteIso(), bezeichnung: 'Wareneingang', bemerkung: '', status: 'offen' };
+    var namen = {}; LP.liste.forEach(function (x) { namen[x.lieferant] = true; });
+    dialog('<h2>' + (neu ? 'Neue Lieferantenprüfung' : 'Lieferantenprüfung bearbeiten') + '</h2><form id="fLp">' +
+      '<label>Lieferant<input name="lieferant" list="lpNamen" value="' + esc(lp.lieferant) + '" required autocomplete="off" placeholder="z. B. Blumen Müller"></label>' +
+      '<datalist id="lpNamen">' + Object.keys(namen).map(function (n) { return '<option value="' + esc(n) + '">'; }).join('') + '</datalist>' +
+      '<div class="zeile2 stapeln"><label>Datum<input name="datum" type="date" value="' + esc(lp.datum || heuteIso()) + '" required></label>' +
+      '<label>Bezeichnung<input name="bezeichnung" value="' + esc(lp.bezeichnung) + '" placeholder="Wareneingang"></label></div>' +
+      '<label>Bemerkung<textarea name="bemerkung" rows="2" style="font-family:inherit;font-size:17px">' + esc(lp.bemerkung) + '</textarea></label>' +
+      (neu ? '<p class="leise" style="font-size:14px">Angelegt von: ' + esc(Z.benutzer.name) + '</p>' : '<label>Status</label><div class="segment"><button type="button" data-s="offen">Offen</button><button type="button" data-s="abgeschlossen">Abgeschlossen</button></div>') +
+      '<p class="fehlertext" id="lpFehler"></p><div class="dlg-knoepfe"><button class="btn btn-primaer btn-gross">' + (neu ? 'Anlegen' : 'Speichern') + '</button><button type="button" class="btn btn-sekundaer" id="lpAbbr">Abbrechen</button></div></form>',
+      function (k) {
+        var status = lp.status || 'offen';
+        var seg = function () { $$('.segment button', k).forEach(function (b) { b.classList.toggle('an', b.dataset.s === status); }); };
+        $$('.segment button', k).forEach(function (b) { b.onclick = function () { status = b.dataset.s; seg(); }; }); seg();
+        if (neu) setTimeout(function () { $('[name=lieferant]', k).focus(); }, 60);
+        $('#lpAbbr', k).onclick = dialogZu;
+        $('#fLp', k).onsubmit = function (e) {
+          e.preventDefault();
+          var f = e.target, btn = $('button.btn-primaer', k); btn.disabled = true;
+          api('lpSpeichern', { vorgang: neu ? '' : lp.vorgang, clientId: neu ? uuid() : '', lieferant: f.lieferant.value, datum: f.datum.value, bezeichnung: f.bezeichnung.value, bemerkung: f.bemerkung.value, status: status })
+            .then(function (d) { dialogZu(); toast(neu ? 'Angelegt: ' + d.lp.vorgang : 'Gespeichert.'); lpOeffnen(d.lp.vorgang, d); })
+            .catch(function (err) { $('#lpFehler').textContent = err.code === 'NETZ' ? err.message + ' Zum Anlegen wird Internet benötigt.' : err.message; btn.disabled = false; });
+        };
+      });
+  }
+
+  function lpOeffnen(vorgang, daten) {
+    if (LP.vorgang !== vorgang) { LP.tab = 'liste'; LP.daten = null; }
+    LP.vorgang = vorgang; doku = null; ablauf = null; kamera.stopp();
+    if (daten) LP.daten = daten;
+    if (!LP.daten) { var c = LP.liste.filter(function (x) { return x.vorgang === vorgang; })[0]; LP.daten = lokal.get('lp_' + vorgang) || (c ? { lp: c, positionen: [], abweichungen: [], zaehler: { erwartet: c.erwartet, geprueft: c.geprueft, offen: c.offen } } : null); }
+    zeige('lp');
+    $('#lpSofort').checked = A().sofortFoto;
+    lpOffenLaden().then(function () { lpZeichnen(); });
+    lpZeichnen();
+    lpAktualisieren();
+    clearInterval(LP.timer);
+    LP.timer = setInterval(function () {
+      if (['lp', 'lpzettel'].indexOf(aktuelleSeite) < 0 && !(aktuelleSeite === 'kamera' && LP.wareAktiv)) { clearInterval(LP.timer); return; }
+      if (!LP.offen.length && !document.hidden) lpAktualisieren();
+    }, 15000);
+  }
+  function lpAktualisieren() {
+    var v = LP.vorgang; if (!v) return Promise.resolve();
+    return api('lpLaden', { vorgang: v }).then(function (d) { if (LP.vorgang === v) { lpDatenSetzen(d); } })
+      .catch(function (e) { if (e.code !== 'NETZ') toast(e.message, true); });
+  }
+  function lpDatenSetzen(d) {
+    LP.daten = d;
+    try { lokal.set('lp_' + d.lp.vorgang, d); } catch (x) {}
+    lpNeuZeichnen();
+  }
+  function lpNeuZeichnen() {
+    if (aktuelleSeite === 'lp') lpZeichnen();
+    if (aktuelleSeite === 'lpzettel') lpZettelZeichnen();
+    if (aktuelleSeite === 'kamera' && LP.wareAktiv) scanInfo(lpZaehlerHtml());
+  }
+  function lpOffenLaden() {
+    return warteschlange.alle().then(function (l) {
+      LP.offen = l.filter(function (x) { return (x.typ === 'lpzettel' || x.typ === 'lpware') && x.daten.vorgang === LP.vorgang; });
+    }).catch(function () {});
+  }
+  /** Ansicht = Stand vom Server + noch nicht gesendete Scans dieses Geräts */
+  function lpAnsicht() {
+    var d = LP.daten || { positionen: [], abweichungen: [] };
+    var pos = (d.positionen || []).map(function (p) { return Object.assign({}, p); });
+    var abw = (d.abweichungen || []).slice();
+    var lfd = pos.reduce(function (m, p) { return Math.max(m, p.lfd || 0); }, 0);
+    LP.offen.forEach(function (o) {
+      if (o.typ === 'lpzettel') o.daten.codes.forEach(function (c) { c.partien.forEach(function (pa) { pos.push({ id: c.clientId + pa, lfd: ++lfd, partie: pa, code: c.code, zeit: c.zeit, benutzer: Z.benutzer.name, wartet: true }); }); });
+    });
+    var erste = {};
+    pos.sort(function (a, b) { return a.lfd - b.lfd; });
+    pos.forEach(function (p) { if (erste[p.partie]) { p.doppelt = true; p.doppeltVon = erste[p.partie].lfd; } else { p.doppelt = false; erste[p.partie] = p; } });
+    LP.offen.forEach(function (o) {
+      if (o.typ !== 'lpware') return;
+      var p = erste[o.daten.partie];
+      if (p && !p.geprueft) { p.geprueft = o.daten.zeit; p.gepruefVon = Z.benutzer.name; p.wartet = true; }
+      else if (!p) abw.push({ partie: o.daten.partie, code: o.daten.code, zeit: o.daten.zeit, benutzer: Z.benutzer.name, wartet: true });
+    });
+    pos.forEach(function (p) { p.fotoLokal = !!fotoLokal[LP.vorgang + '|' + p.partie]; });
+    var z = { erwartet: 0, geprueft: 0, offen: 0, doppelt: 0, falsch: abw.length, ohneFoto: 0 };
+    pos.forEach(function (p) { if (p.doppelt) z.doppelt++; else { z.erwartet++; if (p.geprueft) { z.geprueft++; if (!p.fotos && !p.fotoLokal) z.ohneFoto++; } } });
+    z.offen = z.erwartet - z.geprueft;
+    return { lp: d.lp || {}, pos: pos, erste: erste, abw: abw, z: z };
+  }
+  function lpZaehlerHtml() { var z = lpAnsicht().z; return '<b class="t-gruen">✓ ' + z.geprueft + '</b> von ' + z.erwartet + ' geprüft · <b>' + z.offen + '</b> offen' + (z.falsch ? ' · <b class="t-rot">✗ ' + z.falsch + '</b> falsch' : ''); }
+  function lpZeichnen() {
+    var v = lpAnsicht(), lp = v.lp, z = v.z;
+    if (!lp.vorgang) { $('#lpKopf').innerHTML = '<div class="spinner"></div>'; return; }
+    $('#lpKopf').innerHTML = '<div class="lpk-oben"><div><h2>' + esc(lp.lieferant) + '</h2><div>' + esc(lp.bezeichnung) + ' · ' + esc(tagDe(lp.datum)) + '</div></div><button class="rund" id="btnLpEdit" aria-label="Bearbeiten"><svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg></button></div>' +
+      '<div class="leise klein">' + esc(lp.vorgang) + ' · angelegt von ' + esc(lp.angelegtVon) + (lp.status === 'abgeschlossen' ? ' · <span class="marke">abgeschlossen</span>' : '') + '</div>' +
+      (lp.bemerkung ? '<div class="lp-bem">' + esc(lp.bemerkung) + '</div>' : '');
+    $('#btnLpEdit').onclick = function () { lpDialog(lp); };
+    $('#lpZahlen').innerHTML = '<div class="zahl"><b>' + z.erwartet + '</b><small>Erwartet</small></div><div class="zahl"><b class="t-gruen">' + z.geprueft + '</b><small>Geprüft ✓</small></div>' +
+      '<div class="zahl"><b>' + z.offen + '</b><small>Noch offen</small></div><div class="zahl"><b class="t-rot">' + z.falsch + '</b><small>Falsch ✗</small></div>';
+    $('#lpBalken').style.width = (z.erwartet ? Math.round(100 * z.geprueft / z.erwartet) : 0) + '%';
+    $('#btnLpDoku').hidden = !z.ohneFoto;
+    $('#btnLpDoku').innerHTML = ICON.kamera + 'Fotodokumentation · ' + mehrzahl(z.ohneFoto, 'Partie', 'Partien') + ' ohne Foto';
+    var gefunden = v.pos.filter(function (p) { return !p.doppelt && p.geprueft; }), fehlend = v.pos.filter(function (p) { return !p.doppelt && !p.geprueft; });
+    var tabs = { liste: 'Scanliste (' + v.pos.length + ')', fehlend: 'Fehlend (' + fehlend.length + ')', gefunden: 'Gefunden (' + gefunden.length + ')', falsch: 'Falsch (' + v.abw.length + ')' };
+    $('#lpTabs').innerHTML = Object.keys(tabs).map(function (k) { return '<button data-t="' + k + '" class="' + (LP.tab === k ? 'an' : '') + '">' + tabs[k] + '</button>'; }).join('');
+    $$('#lpTabs button').forEach(function (b) { b.onclick = function () { LP.tab = b.dataset.t; lpZeichnen(); }; });
+    var html;
+    if (LP.tab === 'falsch') html = v.abw.length ? tabelle(['Partie', 'Code-Inhalt', 'Zeit', 'Benutzer'], v.abw.slice().reverse().map(function (a) {
+      return '<tr class="z-rot"><td><b>' + esc(a.partie) + '</b></td><td class="code">' + esc(a.code) + '</td><td>' + esc(datumZeit(a.zeit)) + '</td><td>' + esc(a.benutzer) + (a.wartet ? ' <span class="status wartet">wird gespeichert</span>' : '') + '</td></tr>';
+    })) : '<div class="leer">Keine falschen Codes.</div>';
+    else {
+      var l = LP.tab === 'fehlend' ? fehlend : LP.tab === 'gefunden' ? gefunden : v.pos;
+      html = l.length ? tabelle(['Nr.', 'Partie', 'Code-Inhalt', 'Prüfstatus', 'Scanzeit'], l.map(posZeile)) : '<div class="leer">' + (LP.tab === 'liste' ? 'Noch keine Codes vom Wareneingabezettel. Tippe auf „Zettel einscannen“.' : LP.tab === 'fehlend' ? 'Nichts mehr offen – alle Partien geprüft. ✓' : 'Noch keine Partie geprüft.') + '</div>';
+    }
+    $('#lpTabelle').innerHTML = html;
+    $$('#lpTabelle [data-weg]').forEach(function (b) { b.onclick = function (e) { e.stopPropagation(); lpPositionWeg(b.dataset.weg); }; });
+    $$('#lpTabelle [data-partie]').forEach(function (b) { b.onclick = function () { sucheOeffnen(b.dataset.partie); }; });
+  }
+  function tabelle(kopf, zeilen) { return '<table class="tab"><thead><tr>' + kopf.map(function (k) { return '<th>' + k + '</th>'; }).join('') + '</tr></thead><tbody>' + zeilen.join('') + '</tbody></table>'; }
+  function posZeile(p) {
+    var st = p.doppelt ? '<span class="status wartet">Doppelt (wie Nr. ' + p.doppeltVon + ')</span>'
+      : p.geprueft ? '<span class="status ok">✓ geprüft ' + esc(uhrzeit(p.geprueft).slice(0, 5)) + (p.gepruefVon ? ' · ' + esc(p.gepruefVon) : '') + '</span>' + (p.fotos ? ' <span class="status foto">' + mehrzahl(p.fotos, 'Foto', 'Fotos') + '</span>' : '')
+      : '<span class="status offen">offen</span>';
+    if (p.wartet) st += ' <span class="status wartet">⇪</span>';
+    var weg = !p.geprueft && !p.wartet && p.id ? '<button class="mini-weg" data-weg="' + esc(p.id) + '" aria-label="Entfernen">' + ICON.kreuz + '</button>' : '';
+    return '<tr class="' + (p.doppelt ? 'z-gelb' : p.geprueft ? 'z-gruen' : '') + '"><td>' + (p.wartet && !p.lfd ? '…' : p.lfd) + '</td><td><button class="link-partie" data-partie="' + esc(p.partie) + '">' + esc(p.partie) + '</button><small class="nur-schmal">' + esc(uhrzeit(p.zeit)) + '</small></td><td class="code">' + esc(p.code) + '</td><td>' + st + '</td><td><span class="nur-breit">' + esc(uhrzeit(p.zeit)) + '</span>' + weg + '</td></tr>';
+  }
+  function lpPositionWeg(id) {
+    var p = lpAnsicht().pos.filter(function (x) { return x.id === id; })[0]; if (!p) return;
+    frage('Eintrag entfernen?', 'Nr. ' + p.lfd + ' · ' + p.partie + ' wird aus der Scanliste entfernt.', 'Entfernen').then(function (j) {
+      if (!j) return;
+      api('lpPositionLoeschen', { id: id }).then(function (d) { lpDatenSetzen(d); toast('Entfernt.'); }).catch(function (e) { toast(e.message, true); });
+    });
+  }
+  function lpScanAufUebersicht() { ton('warnung'); toast('Bitte zuerst „Zettel einscannen“ oder „Ware prüfen“ antippen.', true); }
+
+  /* ---------- Wareneingabezettel scannen ---------- */
+  $('#btnLpZettel').addEventListener('click', function () { lpZettelOeffnen(); });
+  function lpZettelOeffnen() {
+    zeige('lpzettel');
+    $('#lzLetzter').innerHTML = '<div class="lz-bereit">' + ICON.scanner + '<div><b>Bereit zum Scannen</b><small>' + (scannerAktiv() ? 'Codes vom Wareneingabezettel nacheinander mit dem Handscanner scannen – jeder Code kommt automatisch in die Liste.' : 'Handscanner ist in den Einstellungen ausgeschaltet – bitte die Kamera benutzen.') + '</small></div></div>';
+    lpZettelZeichnen();
+  }
+  function lpZettelZeichnen() {
+    var v = lpAnsicht();
+    $('#lzKopf').textContent = (v.lp.lieferant || '') + ' · ' + (v.lp.bezeichnung || '') + ' ' + tagDe(v.lp.datum);
+    $('#lzZahl').innerHTML = '<b>' + v.pos.length + '</b> Codes/Partien in der Liste · <b>' + v.z.erwartet + '</b> verschiedene Partien' + (v.z.doppelt ? ' · <b class="t-gelb">' + v.z.doppelt + '</b> doppelt' : '');
+    $('#lzTabelle').innerHTML = v.pos.length ? tabelle(['Nr.', 'Partie', 'Code-Inhalt', 'Prüfstatus', 'Scanzeit'], v.pos.slice().reverse().map(posZeile)) : '';
+    $$('#lzTabelle [data-weg]').forEach(function (b) { b.onclick = function (e) { e.stopPropagation(); lpPositionWeg(b.dataset.weg); }; });
+  }
+  /** Ein Code vom Wareneingabezettel: alle enthaltenen Partien übernehmen */
+  function lpZettelCode(text, format) {
+    var r = PA.partienAusCode(text, Z.einst), box = $('#lzLetzter');
+    if (r.partien) r.partien = r.partien.filter(function (pa) { return /^[A-Z0-9][A-Z0-9\-]{0,39}$/.test(pa); });
+    if (r.fehler || !r.partien.length) {
+      ton('schlecht');
+      var html = '<div class="lz-meldung rot"><b>' + esc(r.fehler || 'Keine gültige Partienummer.') + '</b><pre>' + esc(text) + '</pre></div>';
+      if (aktuelleSeite === 'lpzettel') box.innerHTML = html;
+      if (aktuelleSeite === 'kamera') kamErgebnis('rot', 'NICHT ERKANNT', '', esc(r.fehler || '') + '<pre>' + esc(text.slice(0, 200)) + '</pre>');
+      return;
+    }
+    var v = lpAnsicht(), doppelt = r.partien.filter(function (pa) { return v.erste[pa]; });
+    var cid = uuid(), zeit = new Date().toISOString();
+    var item = { typ: 'lpzettel', clientId: cid, erstellt: Date.now(), daten: { vorgang: LP.vorgang, codes: [{ clientId: cid, code: text, partien: r.partien, zeit: zeit }] } };
+    LP.offen.push(item);
+    warteschlange.hinzufuegen(item);
+    var neuNr = v.pos.length + 1;
+    ton(doppelt.length ? 'warnung' : 'piep');
+    var txt = r.partien.map(function (pa, i) { return '<span class="' + (doppelt.indexOf(pa) >= 0 ? 't-gelb' : 't-gruen') + '">Nr. ' + (neuNr + i) + ' · ' + esc(pa) + (doppelt.indexOf(pa) >= 0 ? ' – DOPPELT' : '') + '</span>'; }).join('<br>');
+    if (aktuelleSeite === 'lpzettel') {
+      box.innerHTML = '<div class="lz-meldung ' + (doppelt.length ? 'gelb' : 'gruen') + '"><b>' + (doppelt.length ? 'Übernommen – doppelt markiert' : (r.partien.length > 1 ? r.partien.length + ' Partien übernommen' : 'Übernommen')) + '</b><div class="lz-gross">' + txt + '</div><small>' + esc(format || '') + ' · ' + uhrzeit(zeit) + '</small></div>';
+      lpZettelZeichnen();
+    } else if (aktuelleSeite === 'kamera') {
+      kamErgebnis(doppelt.length ? 'gelb' : 'gruen', doppelt.length ? 'DOPPELT' : 'ÜBERNOMMEN', r.partien.join(', '), doppelt.length ? 'Schon in der Liste – als doppelt markiert.' : 'Nr. ' + neuNr + (r.partien.length > 1 ? '–' + (neuNr + r.partien.length - 1) : ''), 1400);
+      scanInfo(lpZettelInfo());
+    }
+  }
+  function lpZettelInfo() { var v = lpAnsicht(); return '<b>' + v.pos.length + '</b> in der Liste · <b>' + v.z.erwartet + '</b> Partien' + (v.z.doppelt ? ' · <b class="t-gelb">' + v.z.doppelt + '</b> doppelt' : ''); }
+  $('#formLz').addEventListener('submit', function (e) {
+    e.preventDefault();
+    var t = $('#lzEingabe').value.trim(); if (!t) return;
+    $('#lzEingabe').value = '';
+    lpZettelCode(t, 'eingegeben');
+  });
+  $('#btnLzKamera').addEventListener('click', function () {
+    audioBereit(); kameraErzwungen = true;
+    scanneCode({ schritt: 'Wareneingabezettel', text: 'Codes nacheinander scannen', ohneManuell: true, fertigText: 'Fertig', info: lpZettelInfo(), ergebnisBleibt: true,
+      pruefe: function () { return { ok: true, wert: '' }; },
+      fortlaufend: function (erg) { lpZettelCode(erg.text, erg.format); }
+    }).then(function () { kameraErzwungen = false; kamera.stopp(); lpZettelOeffnen(); });
+  });
+  $('#btnLzFertig').addEventListener('click', function () { lpOeffnen(LP.vorgang); });
+
+  /* ---------- Ware gegen die Scanliste prüfen ---------- */
+  $('#btnLpWare').addEventListener('click', function () {
+    audioBereit();
+    var z = lpAnsicht().z;
+    if (!z.erwartet) { frage('Scanliste ist leer', 'Es wurden noch keine Codes vom Wareneingabezettel gescannt. Trotzdem Ware prüfen?', 'Trotzdem prüfen').then(function (j) { if (j) lpWareSchleife(); }); return; }
+    lpWareSchleife();
+  });
+  function lpWareSchleife() {
+    LP.wareAktiv = true;
+    var lp = lpAnsicht().lp;
+    scanneCode({ schritt: 'Ware prüfen · ' + (lp.lieferant || ''), text: 'Etikett der Ware scannen', pruefe: partiePruefer(), ergebnisBleibt: true,
+                 fertigText: 'FERTIG – ZUR FOTODOKUMENTATION', info: lpZaehlerHtml(),
+                 fortlaufend: function (erg) { lpWareCode(erg); } })
+      .then(function (r) {
+        LP.wareAktiv = false;
+        if (r && r.sofortFoto) {
+          setTimeout(function () {
+            dokuStarten([{ partie: r.sofortFoto, pruefungId: r.pruefungId, vorgang: LP.vorgang, lieferant: lp.lieferant }], { quelle: 'sofort', vorgang: LP.vorgang, lieferant: lp.lieferant, danach: function () { lpWareSchleife(); } });
+          }, 900);
+          return;
+        }
+        if (r && r.fertig) return lpDokuStarten(A().kameraNachScans);
+        lpOeffnen(LP.vorgang);
+      });
+  }
+  function lpWareCode(erg) {
+    var partie = PA.normPartie(erg.wert), v = lpAnsicht(), p = v.erste[partie];
+    var art = !p ? 'rot' : p.geprueft ? 'gelb' : 'gruen';
+    var cid = uuid(), zeit = new Date().toISOString();
+    var item = { typ: 'lpware', clientId: cid, erstellt: Date.now(), lokal: art, daten: { vorgang: LP.vorgang, clientId: cid, partie: partie, code: (erg.manuell ? '[manuell] ' : '') + erg.text, zeit: zeit } };
+    if (art !== 'gelb') LP.offen.push(item);
+    warteschlange.hinzufuegen(item);   // auch Doppelscans werden zentral protokolliert
+    zaehlerPlus();
+    scanInfo(lpZaehlerHtml());
+    if (art === 'gruen') {
+      ton('gut');
+      var sofort = $('#lpSofort').checked;
+      kamErgebnis('gruen', 'PARTIE GEFUNDEN', partie, lpZaehlerHtml(), sofort ? 900 : 1500);
+      if (sofort && scan) scan.beenden({ sofortFoto: partie, pruefungId: cid });
+    } else if (art === 'gelb') {
+      ton('warnung');
+      kamErgebnis('gelb', 'BEREITS GEPRÜFT', partie, 'Um ' + esc(uhrzeit(p.geprueft).slice(0, 5)) + (p.gepruefVon ? ' von ' + esc(p.gepruefVon) : '') + ' – wird nicht doppelt gezählt.', 2500);
+    } else {
+      ton('schlecht');
+      kamErgebnis('rot', 'NICHT IN DER LISTE', partie, 'Diese Partie steht nicht auf dem Wareneingabezettel von ' + esc(v.lp.lieferant || '') + '.');
+    }
+  }
+  $('#btnLpDoku').addEventListener('click', function () { lpDokuStarten(undefined); });
+  function lpDokuStarten(direkt) {
+    // vorher den aktuellen Stand holen (auch Prüfungen von Kollegen); ohne Netz mit dem Stand auf dem Gerät
+    var vg0 = LP.vorgang;
+    var fertig = function () { if (LP.vorgang === vg0) lpDokuItems(direkt); };
+    warteschlange.alle().then(function (l) {
+      var offen = l.some(function (x) { return (x.typ === 'lpzettel' || x.typ === 'lpware') && !x.dauerFehler; });
+      if (offen) return fertig();
+      api('lpLaden', { vorgang: vg0 }, { timeout: 8000 }).then(function (d) { if (LP.vorgang === vg0) LP.daten = d; }).catch(function () {}).then(fertig);
+    }).catch(fertig);
+  }
+  function lpDokuItems(direkt) {
+    var v = lpAnsicht();
+    var items = v.pos.filter(function (p) { return !p.doppelt && p.geprueft && !p.fotos && !p.fotoLokal; }).map(function (p) { return { partie: p.partie, vorgang: LP.vorgang, lieferant: v.lp.lieferant }; });
+    if (!items.length) { toast('Alle geprüften Partien haben bereits Fotos.'); return lpOeffnen(LP.vorgang); }
+    var vg = LP.vorgang;
+    dokuStarten(items, { quelle: 'lp', vorgang: vg, lieferant: v.lp.lieferant, direktKamera: direkt, zurueck: function () { lpOeffnen(vg); } });
+  }
+  /* ================= Warteschlange (nichts geht verloren) ================= */
   var idb = null;
   function db() {
     if (idb) return idb;
@@ -598,15 +1362,18 @@
     laeuft: false, fehlerZahl: 0, wartezeit: 0,
     hinzufuegen: function (item) {
       var self = this;
+      if (!item.benutzerId && Z.benutzer) item.benutzerId = Z.benutzer.id;
       return tx('readwrite', function (st) { return st.put(item); }).then(function () { self.anzeigen(); self.anstossen(); })
-        .catch(function () { toast('Achtung: Foto konnte nicht auf dem Gerät zwischengespeichert werden – es wird direkt gesendet.', true); self.direkt(item); });
+        .catch(function () { toast('Achtung: konnte nicht auf dem Gerät zwischengespeichert werden – wird direkt gesendet.', true); self.direkt(item); });
     },
     alle: function () { return tx('readonly', function (st) { return st.getAll(); }).then(function (l) { return (l || []).sort(function (a, b) { return a.erstellt - b.erstellt; }); }); },
-    anzahl: function () { return this.alle().then(function (l) { return l.filter(function (x) { return x.typ === 'foto'; }).length; }); },
+    anzahl: function () { return this.alle().then(function (l) { return l.filter(function (x) { return x.typ !== 'pruefung'; }).length; }); },
     entfernen: function (id) { return tx('readwrite', function (st) { return st.delete(id); }); },
     senden: function (item) {
       var tok = item.token || Z.token;
       if (item.typ === 'pruefung') return api('pruefungSpeichern', item.daten, { stumm: true });
+      if (item.typ === 'lpzettel') return api('lpZettel', item.daten, { stumm: true });
+      if (item.typ === 'lpware') return api('lpWare', item.daten, { stumm: true });
       return api('fotoHochladen', Object.assign({ clientId: item.clientId }, item.daten), { token: tok, timeout: 120000 }).catch(function (e) {
         if (e.code === 'ANMELDUNG' && Z.token && Z.benutzer && item.benutzerId === Z.benutzer.id && tok !== Z.token) {
           return api('fotoHochladen', Object.assign({ clientId: item.clientId }, item.daten), { token: Z.token, timeout: 120000 });
@@ -616,11 +1383,24 @@
     },
     direkt: function (item) { var self = this; self.senden(item).then(function (d) { self.erledigt(item, d); }).catch(function () {}); },
     erledigt: function (item, d) {
-      if (item.typ !== 'foto' || !ablauf) return;
-      ablauf.fotos.forEach(function (f) { if (f.clientId === item.clientId) { f.status = 'ok'; f.name = d.dateiname; } });
-      if (aktuelleSeite === 'fertig') fertigListe();
-      var gesp = ablauf.fotos.filter(function (f) { return f.status === 'ok'; }).length;
-      if (aktuelleSeite === 'kamera' && $('#kamUntenFoto').hidden === false) $('#fotoZaehler').textContent = ablauf.fotos.length + ' aufgenommen · ' + gesp + ' gespeichert';
+      if (item.typ === 'foto') {
+        var alle = doku ? doku.items : (ablauf && ablauf.fotos ? [ablauf] : []);
+        alle.forEach(function (it) { it.fotos.forEach(function (f) { if (f.clientId === item.clientId) { f.status = 'ok'; f.name = d.dateiname; } }); });
+        if (aktuelleSeite === 'fertig') fertigListe();
+        if (ablauf && aktuelleSeite === 'kamera' && $('#kamUntenFoto').hidden === false) {
+          var gesp = ablauf.fotos.filter(function (f) { return f.status === 'ok'; }).length;
+          $('#fotoZaehler').textContent = ablauf.fotos.length + ' aufgenommen · ' + gesp + ' gespeichert';
+        }
+        return;
+      }
+      if (item.typ === 'lpzettel' || item.typ === 'lpware') {
+        LP.offen = LP.offen.filter(function (o) { return o.clientId !== item.clientId; });
+        if (item.typ === 'lpware' && item.lokal === 'gruen' && d.ergebnis === 'DOPPELT') {
+          var p = (d.positionen || []).filter(function (x) { return x.partie === d.partie && !x.doppelt; })[0];
+          toast(d.partie + ' wurde bereits' + (p && p.gepruefVon ? ' von ' + p.gepruefVon : '') + ' geprüft – nicht doppelt gezählt.', true);
+        }
+        if (d && d.lp && d.lp.vorgang === LP.vorgang) lpDatenSetzen(d);
+      }
     },
     anstossen: function () {
       var self = this;
@@ -628,7 +1408,8 @@
       self.laeuft = true;
       (function weiter() {
         self.alle().then(function (liste) {
-          var offen = liste.filter(function (x) { return !x.dauerFehler; });
+          // nur Einträge des angemeldeten Benutzers senden (Fotos anderer Benutzer bleiben bis zu deren Anmeldung)
+          var offen = liste.filter(function (x) { return !x.dauerFehler && (!x.benutzerId || !Z.benutzer || x.benutzerId === Z.benutzer.id || x.typ === 'foto'); });
           self.anzeigen(liste);
           if (!offen.length) { self.laeuft = false; self.wartezeit = 0; return; }
           var item = offen[0];
@@ -637,7 +1418,8 @@
           }, function (e) {
             if (e.code === 'EINGABE') {   // dauerhafter Fehler: aufheben, nicht verwerfen
               item.dauerFehler = e.message;
-              return tx('readwrite', function (st) { return st.put(item); }).then(function () { toast('Foto konnte nicht gespeichert werden: ' + e.message, true); weiter(); });
+              if (item.typ === 'lpzettel' || item.typ === 'lpware') { LP.offen = LP.offen.filter(function (o) { return o.clientId !== item.clientId; }); lpNeuZeichnen(); }
+              return tx('readwrite', function (st) { return st.put(item); }).then(function () { toast('Konnte nicht gespeichert werden: ' + e.message, true); weiter(); });
             }
             if (e.code === 'ANMELDUNG') { self.laeuft = false; self.anzeigen(liste); return; }
             self.wartezeit = Math.min(60000, (self.wartezeit || 2000) * 2);
@@ -650,10 +1432,12 @@
     anzeigen: function (liste, problem) {
       var self = this;
       (liste ? Promise.resolve(liste) : self.alle()).then(function (l) {
-        var fotos = l.filter(function (x) { return x.typ === 'foto'; }), n = fotos.length;
-        var chip = $('#syncChip');
-        chip.className = 'kopf-sync' + (n ? (problem || navigator.onLine === false ? ' offline' : ' laeuft') : '');
-        chip.textContent = n ? (problem || navigator.onLine === false ? '⚠ ' + n + ' Foto' + (n === 1 ? '' : 's') + ' warten auf Netz' : '⇪ ' + n + (n === 1 ? ' Foto wird' : ' Fotos werden') + ' gespeichert') : '';
+        var offen = l.filter(function (x) { return !x.dauerFehler; });
+        var fotos = offen.filter(function (x) { return x.typ === 'foto'; }).length, scans = offen.filter(function (x) { return x.typ === 'lpzettel' || x.typ === 'lpware'; }).length;
+        var n = fotos + scans, was = [fotos ? mehrzahl(fotos, 'Foto', 'Fotos') : '', scans ? mehrzahl(scans, 'Scan', 'Scans') : ''].filter(Boolean).join(' + ');
+        var chip = $('#syncChip'), schlecht = problem || navigator.onLine === false;
+        chip.className = 'kopf-sync' + (n ? (schlecht ? ' offline' : ' laeuft') : '');
+        chip.textContent = n ? (schlecht ? '⚠ ' + was + ' warten auf Netz' : '⇪ ' + was + ' werden gespeichert') : '';
         var fuss = $('#startFuss');
         if (aktuelleSeite === 'start') { startFussAktualisieren(); if (n) fuss.textContent = (fuss.textContent ? fuss.textContent + ' · ' : '') + chip.textContent; }
       }).catch(function () {});
@@ -664,7 +1448,7 @@
   setInterval(function () { warteschlange.anstossen(); }, 30000);
   window.addEventListener('beforeunload', function (e) { if (warteschlange.laeuft) { e.preventDefault(); e.returnValue = ''; } });
 
-  /* ---------------- Partie suchen ---------------- */
+  /* ================= Partie suchen ================= */
   var galerie = [];
   function sucheOeffnen(partie) {
     zeige('suche');
@@ -687,37 +1471,45 @@
     scanneCode({ schritt: 'Partie suchen', text: 'Code scannen', pruefe: partiePruefer() }).then(function (w) {
       kamera.stopp();
       zeige('suche');
-      if (w) { $('#suchFeld').value = w.wert; suchen(w.wert); }
+      if (w && w.wert) { $('#suchFeld').value = w.wert; suchen(w.wert); }
     });
   });
+  function vorgangChips(vg) {
+    if (!vg || !vg.length) return '';
+    return '<div class="leise" style="font-weight:700;margin-top:4px">Lieferantenprüfung</div><div class="chips">' + vg.map(function (x) {
+      return '<button class="chip chip-lp" data-v="' + esc(x.vorgang) + '">' + esc(x.lieferant) + ' – ' + esc(x.bezeichnung) + ' ' + esc(tagDe(x.datum)) + '<small>' + esc(x.vorgang) + '</small></button>';
+    }).join('') + '</div>';
+  }
   function suchen(eingabe) {
     var t = PA.normPartie(eingabe);
     if (!t) return;
     if (/^[0-9]+$/.test(t) && Z.einst && Z.einst.praefix) t = Z.einst.praefix + t.replace(/^0+(?=[0-9])/, '');
+    if (aktuelleSeite !== 'suche') zeige('suche');
     $('#suchFeld').value = t;
     var e = $('#suchErgebnis');
     e.innerHTML = '<div class="leer"><div class="spinner" style="margin:0 auto"></div><div style="margin-top:10px">Suche ' + esc(t) + ' …</div></div>';
     api('partieSuchen', { partie: t }).then(function (d) {
       if (!d.gefunden) {
-        e.innerHTML = '<div class="leer"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9 9l6 6M15 9l-6 6"/></svg><div>Keine Fotos zu <b>' + esc(d.partie) + '</b> gefunden.</div></div>' +
+        e.innerHTML = '<div class="leer"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9 9l6 6M15 9l-6 6"/></svg><div>Keine Fotos zu <b>' + esc(d.partie) + '</b> gefunden.</div></div>' + vorgangChips(d.vorgaenge) +
           (d.vorschlaege.length ? '<div class="leise" style="font-weight:700">Meintest du?</div><div class="chips">' + d.vorschlaege.map(function (p) { return '<button class="chip" data-p="' + esc(p) + '">' + esc(p) + '</button>'; }).join('') + '</div>' : '');
-        $$('.chip', e).forEach(function (c) { c.onclick = function () { suchen(c.dataset.p); }; });
-        return;
+      } else {
+        galerie = d.fotos.map(function (f) { f.partie = d.partie; return f; });
+        e.innerHTML = '<div class="erg-kopf"><h2>' + esc(d.partie) + '</h2><span class="leise">' + mehrzahl(d.fotos.length, 'Foto', 'Fotos') + '</span></div>' + vorgangChips(d.vorgaenge) + '<div class="galerie">' +
+          d.fotos.map(function (f, i) {
+            return '<button class="bild-karte" data-i="' + i + '"><div class="bk-bild" style="background-image:url(data:image/jpeg;base64,' + f.vorschau + ')"></div>' +
+              '<div class="bk-text"><b>' + esc(f.dateiname) + '</b>' + esc(datumZeit(f.aufnahme)) + '<br>' + esc(f.benutzer) + '</div></button>';
+          }).join('') + '</div>';
+        $$('.bild-karte', e).forEach(function (b) { b.onclick = function () { lightboxAuf(+b.dataset.i); }; });
       }
-      galerie = d.fotos.map(function (f) { f.partie = d.partie; return f; });
-      e.innerHTML = '<div class="erg-kopf"><h2>' + esc(d.partie) + '</h2><span class="leise">' + d.fotos.length + ' Foto' + (d.fotos.length === 1 ? '' : 's') + '</span></div><div class="galerie">' +
-        d.fotos.map(function (f, i) {
-          return '<button class="bild-karte" data-i="' + i + '"><div class="bk-bild" style="background-image:url(data:image/jpeg;base64,' + f.vorschau + ')"></div>' +
-            '<div class="bk-text"><b>' + esc(f.dateiname) + '</b>' + esc(datumZeit(f.aufnahme)) + '<br>' + esc(f.benutzer) + '</div></button>';
-        }).join('') + '</div>';
-      $$('.bild-karte', e).forEach(function (b) { b.onclick = function () { lightboxAuf(+b.dataset.i); }; });
+      $$('.chip[data-p]', e).forEach(function (c) { c.onclick = function () { suchen(c.dataset.p); }; });
+      $$('.chip-lp', e).forEach(function (c) { c.onclick = function () { lpOeffnen(c.dataset.v); }; });
     }).catch(function (err) {
       e.innerHTML = '<div class="leer">' + esc(err.message) + '<br><br><button class="btn btn-sekundaer" id="nochmal">Erneut versuchen</button></div>';
       $('#nochmal').onclick = function () { suchen(t); };
     });
   }
 
-  /* ---------------- Großansicht ---------------- */
+  /* ================= Großansicht ================= */
   var lbIndex = 0, lbCache = {};
   function lightboxAuf(i) { $('#lightbox').hidden = false; lbZeige(i); verlaufPush(); }
   function lightboxZu() { $('#lightbox').hidden = true; $('#lbBild').src = ''; }
@@ -738,6 +1530,10 @@
   $('#lbZu').addEventListener('click', function () { zurueck(false); });
   $('#lbZurueck').addEventListener('click', function () { lbZeige(lbIndex - 1); });
   $('#lbWeiter').addEventListener('click', function () { lbZeige(lbIndex + 1); });
+  document.addEventListener('keydown', function (e) {
+    if ($('#lightbox').hidden) return;
+    if (e.key === 'ArrowLeft') lbZeige(lbIndex - 1); else if (e.key === 'ArrowRight') lbZeige(lbIndex + 1); else if (e.key === 'Escape') zurueck(false);
+  });
   (function () {
     var x0 = null;
     $('.lb-bild').addEventListener('touchstart', function (e) { x0 = e.touches.length === 1 ? e.touches[0].clientX : null; }, { passive: true });
@@ -756,8 +1552,7 @@
       setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
     });
   });
-
-  /* ---------------- Benutzerverwaltung ---------------- */
+  /* ================= Benutzerverwaltung ================= */
   var benutzerDaten = [];
   function benutzerOeffnen() {
     zeige('benutzer');
@@ -802,11 +1597,19 @@
       });
   }
 
-  /* ---------------- Einstellungen ---------------- */
-  var regeln = [];
+
+  /* ================= Einstellungen ================= */
+  var regeln = [], statusTimer = null;
   function einstellungenOeffnen() {
     zeige('einstellungen');
-    var e = Z.einst || {};
+    geraetZeichnen();
+    clearInterval(statusTimer);
+    statusTimer = setInterval(function () { if (aktuelleSeite !== 'einstellungen') { clearInterval(statusTimer); return; } scannerStatus(); }, 2000);
+    $('#zugangStatus').textContent = lokal.get('login') ? 'Gemerkt: Benutzername „' + lokal.get('login') + '“ · Anmeldung bleibt bestehen.' : 'Keine Zugangsdaten gespeichert – Anmeldung gilt nur bis zum Schließen der App.';
+    $('#btnZugangLoeschen2').hidden = !lokal.get('login');
+    if (Z.benutzer.rolle !== 'Administrator') return;
+    var e = Z.einst || {}, a = A();
+    $$('[data-a]').forEach(function (c) { c.checked = !!a[c.dataset.a]; });
     $('#eiPraefix').value = e.praefix || '';
     $('#eiNullen').checked = e.nullenEntfernen !== false;
     $('#eiPixel').value = String(e.fotoMaxPixel || 2000);
@@ -817,22 +1620,64 @@
     $('#uebersicht').innerHTML = '<div class="spinner"></div>';
     api('uebersicht').then(function (d) {
       $('#uebersicht').innerHTML = '<div class="zahl"><b>' + d.partien + '</b><small>Partien</small></div><div class="zahl"><b>' + d.fotos + '</b><small>Fotos</small></div>' +
-        '<div class="zahl"><b style="color:#4be087">' + d.heuteOk + '</b><small>Heute grün</small></div><div class="zahl"><b style="color:#ff8a8a">' + d.heuteAbweichung + '</b><small>Heute rot</small></div>' +
+        '<div class="zahl"><b class="t-gruen">' + d.heuteOk + '</b><small>Heute grün</small></div><div class="zahl"><b class="t-rot">' + d.heuteAbweichung + '</b><small>Heute rot</small></div>' +
         '<a href="' + esc(d.tabelleUrl) + '" target="_blank" rel="noopener">Google-Tabelle öffnen</a><a href="' + esc(d.ordnerUrl) + '" target="_blank" rel="noopener">Foto-Ordner öffnen</a>';
     }).catch(function (err) { $('#uebersicht').textContent = err.message; });
   }
+  /* --- Scanner (dieses Gerät) --- */
+  function geraetZeichnen() {
+    var g = G();
+    $('#gScanner').checked = g.scanner; $('#gAuto').checked = g.autoVerbinden; $('#gKamera').checked = g.kameraScan; $('#gLayout').value = g.layout;
+    $('#gAuto').disabled = $('#gLayout').disabled = !g.scanner;
+    scannerStatus();
+  }
+  function scannerStatus() { var s = scanner.status(); $('#gStatus').className = 'scan-status ' + s.klasse; $('#gStatus').textContent = s.text; }
+  $('#gScanner').addEventListener('change', function () { gSetzen('scanner', this.checked); if (!this.checked && !$('#gKamera').checked) { gSetzen('kameraScan', true); } geraetZeichnen(); toast(this.checked ? 'Handscanner eingeschaltet.' : 'Handscanner ausgeschaltet.'); });
+  $('#gAuto').addEventListener('change', function () { gSetzen('autoVerbinden', this.checked); if (!this.checked && G().scanner) sitzung.set('scannerAn', true); toast('Gespeichert.'); });
+  $('#gKamera').addEventListener('change', function () { gSetzen('kameraScan', this.checked); if (!this.checked && !G().scanner) { gSetzen('scanner', true); } geraetZeichnen(); toast('Gespeichert.'); });
+  $('#gLayout').addEventListener('change', function () { gSetzen('layout', this.value); toast('Gespeichert.'); });
+  $('#btnScanTest').addEventListener('click', function () {
+    if (!scannerAktiv()) { gSetzen('scanner', true); geraetZeichnen(); }
+    dialog('<h2>Verbindung testen</h2><p class="leise">Jetzt einen beliebigen Code mit dem Handscanner scannen.</p><div id="stErgebnis" class="st-warte"><div class="spinner" style="margin:0 auto"></div><div>Warte auf Scan …</div></div>' +
+      '<div class="dlg-knoepfe"><button class="btn btn-sekundaer" id="stZu">Schließen</button></div>', function (k) {
+      $('#stZu', k).onclick = function () { scanner.test = null; dialogZu(); scannerStatus(); };
+      try { document.activeElement.blur(); } catch (x) {}
+    });
+    scanner.test = function (text) {
+      var r = PA.partienAusCode(text, Z.einst), el = $('#stErgebnis'); if (!el) { scanner.test = null; return; }
+      ton(r.partien ? 'gut' : 'warnung');
+      el.className = 'st-ok';
+      el.innerHTML = '<b class="t-gruen">✓ Scanner funktioniert</b><div class="leise" style="font-size:14px">' + scanner.tempo + ' ms pro Zeichen · ' + text.length + ' Zeichen empfangen</div>' +
+        '<pre>' + esc(text) + '</pre>' + (r.partien ? '<div>Erkannte Partie' + (r.partien.length > 1 ? 'n' : '') + ': <b>' + esc(r.partien.join(', ')) + '</b></div>' : '<div class="t-gelb">' + esc(r.fehler) + '</div>') +
+        '<p class="leise" style="font-size:13px">Stimmen Zeichen nicht (z. B. Y und Z vertauscht)? Dann unter „Tastatur-Layout“ auf „US“ umstellen.</p>';
+    };
+  });
+  $('#btnScanTrennen').addEventListener('click', function () {
+    gSetzen('scanner', false); if (!G().kameraScan) gSetzen('kameraScan', true); geraetZeichnen();
+    dialog('<h2>Scanner getrennt</h2><p>Die App nimmt jetzt keine Eingaben vom Handscanner mehr an.</p><p class="leise">Die Bluetooth-Verbindung selbst kann eine Web-App nicht trennen. Ganz trennen: am iPhone/iPad <b>Einstellungen → Bluetooth → Scanner → ⓘ → Trennen</b>, am PC in den Bluetooth-Einstellungen oder einfach den Scanner ausschalten.</p><div class="dlg-knoepfe"><button class="btn btn-primaer btn-gross" id="trOk">OK</button></div>', function (k) { $('#trOk', k).onclick = dialogZu; });
+  });
+  $('#btnZugangLoeschen2').addEventListener('click', function () { zugangsdatenLoeschen(); toast('Gespeicherte Zugangsdaten gelöscht.'); einstellungenOeffnen(); });
+  /* --- Ablauf (Administrator, für alle Geräte) --- */
+  $$('[data-a]').forEach(function (c) {
+    c.addEventListener('change', function () {
+      var neu = {}; $$('[data-a]').forEach(function (x) { neu[x.dataset.a] = x.checked; });
+      api('einstellungenSpeichern', { einstellungen: { ablauf: neu } })
+        .then(function (d) { Z.einst = d; lokal.set('einst', d); toast('Gespeichert – gilt für alle Geräte.'); $('#kachelPruefText').textContent = A().mehrfachscan ? 'Mehrere Artikel nacheinander · Ware ↔ Zettel' : 'Ware ↔ Zettel vergleichen · fotografieren'; })
+        .catch(function (err) { c.checked = !c.checked; toast(err.message, true); });
+    });
+  });
   function regelnZeichnen() {
     $('#regelListe').innerHTML = regeln.map(function (r, i) {
       return '<div class="regel" data-i="' + i + '"><div class="regel-nr">Regel ' + (i + 1) + '</div>' +
         '<input data-f="name" value="' + esc(r.name) + '" placeholder="Bezeichnung"><input data-f="muster" value="' + esc(r.muster) + '" placeholder="Muster" autocapitalize="none" autocorrect="off" spellcheck="false" style="font-family:ui-monospace,Menlo,monospace">' +
-        '<div class="rz"><button data-a="hoch">▲ nach oben</button><button data-a="runter">▼ nach unten</button><button data-a="weg" style="color:#ff8a8a">Entfernen</button></div></div>';
+        '<div class="rz"><button data-r="hoch">▲ nach oben</button><button data-r="runter">▼ nach unten</button><button data-r="weg" style="color:#ff8a8a">Entfernen</button></div></div>';
     }).join('');
     $$('#regelListe .regel').forEach(function (el) {
       var i = +el.dataset.i;
       $$('input', el).forEach(function (inp) { inp.oninput = function () { regeln[i][inp.dataset.f] = inp.value; testen(); }; });
-      $$('[data-a]', el).forEach(function (b) {
+      $$('[data-r]', el).forEach(function (b) {
         b.onclick = function () {
-          var a = b.dataset.a;
+          var a = b.dataset.r;
           if (a === 'weg') regeln.splice(i, 1);
           if (a === 'hoch' && i > 0) regeln.splice(i - 1, 0, regeln.splice(i, 1)[0]);
           if (a === 'runter' && i < regeln.length - 1) regeln.splice(i + 1, 0, regeln.splice(i, 1)[0]);
@@ -846,8 +1691,10 @@
   function testen() {
     var t = $('#testInhalt').value;
     if (!t) { $('#testErgebnis').innerHTML = ''; return; }
-    var r = PA.partieAusCode(t, testEinst());
-    $('#testErgebnis').innerHTML = r.pa ? '<span class="gut">Erkannt: ' + esc(r.pa) + '</span><div class="leise" style="font-size:14px;font-weight:600">über „' + esc(r.regel) + '“</div>' : '<span class="schlecht">' + esc(r.fehler) + '</span>';
+    var r = PA.partieAusCode(t, testEinst()), m = PA.partienAusCode(t, testEinst());
+    $('#testErgebnis').innerHTML = r.pa ? '<span class="gut">Erkannt: ' + esc(r.pa) + '</span><div class="leise" style="font-size:14px;font-weight:600">über „' + esc(r.regel) + '“</div>'
+      : m.partien && m.partien.length > 1 ? '<span class="gut">Zettel mit ' + m.partien.length + ' Partien: ' + esc(m.partien.join(', ')) + '</span><div class="leise" style="font-size:14px;font-weight:600">Beim Warenetikett wäre das mehrdeutig.</div>'
+      : '<span class="schlecht">' + esc(r.fehler) + '</span>';
   }
   $('#testInhalt').addEventListener('input', testen);
   $('#eiPraefix').addEventListener('input', testen);
@@ -871,7 +1718,7 @@
       .catch(function (err) { toast(err.message, true); }).then(function () { b.disabled = false; });
   });
 
-  /* ---------------- Start ---------------- */
+  /* ================= Start ================= */
   function boot() {
     if (!API) { $('#ladeText').textContent = 'Server-Adresse fehlt (config.js).'; return; }
     zxing().catch(function () {});   // Code-Erkennung schon vorladen
@@ -880,7 +1727,7 @@
       api('ich', {}, { stumm: true }).then(function (d) { angemeldet(d); }).catch(function (e) {
         if (e.code === 'ANMELDUNG') abmelden('Bitte neu anmelden.');
         else if (!Z.benutzer) { $('#ladeText').textContent = e.message; setTimeout(boot, 4000); }
-        else toast('Offline – Fotos werden gespeichert, sobald wieder Netz da ist.', true);
+        else toast('Offline – alles wird gespeichert, sobald wieder Netz da ist.', true);
       });
       return;
     }
@@ -888,6 +1735,6 @@
       .catch(function (e) { $('#ladeText').textContent = e.message + ' Neuer Versuch …'; setTimeout(boot, 4000); });
   }
   if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(function () {});
-  window.WF_TEST = { Z: Z, warteschlange: warteschlange, get ablauf() { return ablauf; } };
+  window.WF_TEST = { Z: Z, warteschlange: warteschlange, scanner: scanner, LP: LP, get ablauf() { return ablauf; }, get doku() { return doku; }, A: A, G: G };
   boot();
 })();

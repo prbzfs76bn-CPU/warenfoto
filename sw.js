@@ -1,6 +1,6 @@
 /* Service Worker: App-Dateien offline verfügbar halten. Server-Anfragen (Google) werden nicht abgefangen. */
-var CACHE = 'warenfoto-v2';
-var DATEIEN = ['./', 'index.html', 'app.css?v=1', 'app.js?v=1', 'pa.js?v=1', 'config.js?v=1', 'zxing-reader.js?v=3.1.9', 'zxing_reader.wasm?v=3.1.9', 'manifest.json', 'icon-192.png', 'icon-512.png', 'apple-touch-icon.png', 'favicon.png'];
+var CACHE = 'warenfoto-v3';
+var DATEIEN = ['./', 'index.html', 'app.css?v=2', 'app.js?v=2', 'pa.js?v=2', 'config.js?v=2', 'zxing-reader.js?v=3.1.9', 'zxing_reader.wasm?v=3.1.9', 'manifest.json', 'icon-192.png', 'icon-512.png', 'apple-touch-icon.png', 'favicon.png'];
 self.addEventListener('install', function (e) { e.waitUntil(caches.open(CACHE).then(function (c) { return c.addAll(DATEIEN); }).then(function () { return self.skipWaiting(); })); });
 self.addEventListener('activate', function (e) {
   e.waitUntil(caches.keys().then(function (k) { return Promise.all(k.filter(function (n) { return n !== CACHE; }).map(function (n) { return caches.delete(n); })); }).then(function () { return self.clients.claim(); }));
