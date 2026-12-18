@@ -1,7 +1,7 @@
 /* Warenfoto & Prüfung – App (Version 2) */
 (function () {
   'use strict';
-  var VERSION = '2.1.0';
+  var VERSION = '2.2.0';
   var API = (window.WF_CONFIG && window.WF_CONFIG.api) || '';
   var FORMATE = ['QRCode', 'MicroQRCode', 'Aztec', 'DataMatrix'];
 
@@ -254,12 +254,6 @@
     var h = [], m = lokal.get('mehrfach'), o = lokal.get('dokuOffen');
     if (m && m.items && m.items.length) h.push('<div class="hinweis-zeile"><button class="hinweis" data-h="mehrfach">' + ICON.scanner + '<span><b>Mehrfachprüfung fortsetzen</b><small>' + mehrzahl(m.items.length, 'Artikel', 'Artikel') + ' in der Prüfliste</small></span></button><button class="hinweis-weg" data-h="mehrfachweg" aria-label="Löschen">' + ICON.muell + '</button></div>');
     if (o && o.items && o.items.length) h.push('<div class="hinweis-zeile"><button class="hinweis" data-h="doku">' + ICON.kamera + '<span><b>Fotodokumentation fortsetzen</b><small>' + mehrzahl(o.items.length, 'Artikel', 'Artikel') + ' noch ohne Fotos' + (o.lieferant ? ' · ' + esc(o.lieferant) : '') + '</small></span></button><button class="hinweis-weg" data-h="dokuweg" aria-label="Löschen">' + ICON.muell + '</button></div>');
-    var ios = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-    var standalone = window.navigator.standalone === true || (window.matchMedia && matchMedia('(display-mode: standalone)').matches);
-    if (!standalone && !lokal.get('installAus')) {
-      if (installEreignis) h.push('<button class="hinweis leise-hinweis" data-h="install">' + ICON.haken + '<span><b>Als App installieren</b><small>Startet dann ohne Browserleisten</small></span></button>');
-      else if (ios) h.push('<div class="hinweis leise-hinweis"><svg viewBox="0 0 24 24"><path d="M12 3v12M7 8l5-5 5 5M5 13v7h14v-7"/></svg><span><b>Als App auf den Home-Bildschirm</b><small>In Safari unten auf „Teilen“ <svg viewBox="0 0 24 24" style="width:16px;height:16px;vertical-align:-3px"><path d="M12 3v12M7 8l5-5 5 5M5 13v7h14v-7"/></svg> tippen, dann „Zum Home-Bildschirm“.</small></span><button class="hinweis-zu" data-h="installzu" aria-label="Ausblenden">' + ICON.kreuz + '</button></div>');
-    }
     $('#startHinweise').innerHTML = h.join('');
     $$('#startHinweise [data-h]').forEach(function (b) {
       b.onclick = function (e) {
@@ -1125,13 +1119,18 @@
     api('lpListe').then(function (d) { LP.liste = d.liste; lokal.set('lpListe', d.liste.slice(0, 200)); if (aktuelleSeite === 'lpliste') lpListeZeichnen(); })
       .catch(function (e) { if (aktuelleSeite === 'lpliste' && !LP.liste.length) $('#lpListe').innerHTML = '<div class="leer">' + esc(e.message) + '</div>'; });
   }
-  function lpListeZeichnen() {
+  function lpGefiltert() {
     var such = ($('#lpSuche').value || '').toLowerCase();
-    $$('#lpFilter button').forEach(function (b) { b.classList.toggle('an', b.dataset.f === LP.filter); });
-    var l = LP.liste.filter(function (x) {
+    return LP.liste.filter(function (x) {
       if (LP.filter === 'offen' && x.status === 'abgeschlossen') return false;
       return !such || (x.lieferant + ' ' + x.bezeichnung + ' ' + x.vorgang + ' ' + tagDe(x.datum) + ' ' + x.bemerkung).toLowerCase().indexOf(such) >= 0;
     });
+  }
+  function lpListeZeichnen() {
+    $$('#lpFilter button').forEach(function (b) { b.classList.toggle('an', b.dataset.f === LP.filter); });
+    var l = lpGefiltert();
+    $('#btnLpAlleWeg').hidden = !l.length;
+    $('#btnLpAlleWeg').lastChild.textContent = l.length > 1 ? 'Alle ' + l.length + ' löschen' : 'Löschen';
     $('#lpListe').innerHTML = l.length ? l.map(function (x) {
       var proz = x.erwartet ? Math.round(100 * x.geprueft / x.erwartet) : 0;
       return '<button class="lp-karte' + (x.status === 'abgeschlossen' ? ' zu' : '') + '" data-v="' + esc(x.vorgang) + '">' +
@@ -1145,6 +1144,17 @@
   $('#lpSuche').addEventListener('input', lpListeZeichnen);
   $$('#lpFilter button').forEach(function (b) { b.addEventListener('click', function () { LP.filter = b.dataset.f; lpListeZeichnen(); }); });
   $('#btnLpNeu').addEventListener('click', function () { lpDialog(null); });
+  // Alle angezeigten Lieferantenprüfungen auf einmal löschen
+  $('#btnLpAlleWeg').addEventListener('click', function () {
+    var l = lpGefiltert(); if (!l.length) return;
+    frage('Alle löschen?', mehrzahl(l.length, 'Lieferantenprüfung', 'Lieferantenprüfungen') + ' (' + (LP.filter === 'offen' ? 'alle offenen' : 'alle') + ($('#lpSuche').value ? ', passend zur Suche' : '') + ') werden mit ihren Scanlisten gelöscht. Fotos bleiben bei ihren Partien.', 'Alle löschen').then(function (ja) {
+      if (!ja) return;
+      api('lpLoeschen', { vorgaenge: l.map(function (x) { return x.vorgang; }) }).then(function (d) {
+        l.forEach(function (x) { lokal.del('lp_' + x.vorgang); });
+        LP.liste = d.liste; lokal.set('lpListe', d.liste.slice(0, 200)); lpListeZeichnen(); toast(mehrzahl(l.length, 'Lieferantenprüfung', 'Lieferantenprüfungen') + ' gelöscht.');
+      }).catch(function (e) { toast(e.message, true); });
+    });
+  });
 
   function lpDialog(lp) {
     var neu = !lp; lp = lp || { lieferant: '', datum: heuteIso(), bezeichnung: 'Wareneingang', bemerkung: '', status: 'offen' };
@@ -1300,7 +1310,7 @@
   $('#btnLpZettel').addEventListener('click', function () { lpZettelOeffnen(); });
   function lpZettelOeffnen() {
     zeige('lpzettel');
-    $('#lzLetzter').innerHTML = '<div class="lz-bereit">' + ICON.kamera + '<div><b>Zettel fotografieren</b><small>Den ganzen Wareneingabezettel aufs Foto – alle Codes werden gelesen, jeder genau einmal.' + (scannerAktiv() ? ' Oder Codes nacheinander mit dem Handscanner scannen.' : '') + '</small></div></div>';
+    $('#lzLetzter').innerHTML = '<div class="lz-bereit">' + ICON.kamera + '<div><b>Zettel fotografieren</b><small>Den ganzen Wareneingabezettel aufs Foto – alle Codes werden gelesen, jeder genau einmal.' + (istTouch ? '' : ' Am PC: PDF oder Bild einfach hierher ziehen.') + (scannerAktiv() ? ' Oder Codes mit dem Handscanner scannen.' : '') + '</small></div></div>';
     lpZettelZeichnen();
   }
   function lpZettelZeichnen() {
@@ -1349,17 +1359,60 @@
       '<div class="lz-zeilen">' + zeilen + '</div><small>' + esc(format || '') + ' · ' + uhrzeit(zeit) + '</small></div>';
     lpZettelZeichnen();
   }
+  /* PDF lesen (pdf.js, nur bei Bedarf geladen): jede Seite als Bild → alle Codes, jeder genau einmal */
+  var pdfjsBereit = null;
+  function pdfjs() {
+    if (!pdfjsBereit) pdfjsBereit = import('./pdf.min.mjs?v=4.10.38').then(function (m) { m.GlobalWorkerOptions.workerSrc = 'pdf.worker.min.mjs?v=4.10.38'; return m; });
+    return pdfjsBereit;
+  }
+  function istPdf(datei) { return /pdf/i.test(datei.type || '') || /\.pdf$/i.test(datei.name || ''); }
+  function codesAusPdf(datei, fortschritt) {
+    var alle = [], gesehen = {};
+    return datei.arrayBuffer().then(function (buf) { return pdfjs().then(function (m) { return m.getDocument({ data: new Uint8Array(buf) }).promise; }); }).then(function (doc) {
+      var kette = Promise.resolve(), n = Math.min(doc.numPages, 30);
+      for (var i = 1; i <= n; i++) (function (nr) {
+        kette = kette.then(function () { if (fortschritt) fortschritt(nr, n); return doc.getPage(nr); }).then(function (seite) {
+          var v1 = seite.getViewport({ scale: 1 }), skala = Math.min(4, 3000 / Math.max(v1.width, v1.height)), v = seite.getViewport({ scale: skala });
+          var c = document.createElement('canvas'); c.width = Math.round(v.width); c.height = Math.round(v.height);
+          var ctx = c.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
+          return seite.render({ canvasContext: ctx, viewport: v }).promise.then(function () { return alleCodesAusBild(c); });
+        }).then(function (texte) { texte.forEach(function (t) { if (!gesehen[t]) { gesehen[t] = true; alle.push(t); } }); });
+      })(i);
+      return kette.then(function () { return { texte: alle, seiten: n }; });
+    });
+  }
+  /** Foto oder PDF vom Wareneingabezettel verarbeiten */
+  function zettelDatei(datei) {
+    if (!datei) return;
+    if (aktuelleSeite !== 'lpzettel') lpZettelOeffnen();
+    var pdf = istPdf(datei);
+    if (!pdf && !/^image\//i.test(datei.type || 'image/')) { toast('Bitte ein Foto oder eine PDF-Datei nehmen.', true); return; }
+    $('#lzLetzter').innerHTML = '<div class="lz-bereit"><div class="spinner"></div><div><b id="lzLese">' + (pdf ? 'PDF wird gelesen …' : 'Codes werden gelesen …') + '</b><small>Jeder Code wird genau einmal übernommen.</small></div></div>';
+    $('#btnLzFoto').disabled = $('#btnLzDatei').disabled = true;
+    (pdf ? codesAusPdf(datei, function (nr, n) { var el = $('#lzLese'); if (el && n > 1) el.textContent = 'PDF wird gelesen … Seite ' + nr + ' von ' + n; })
+         : ladeBild(datei).then(alleCodesAusBild).then(function (t) { return { texte: t }; }))
+      .then(function (r) { lpZettelCodes(r.texte, pdf ? 'PDF' + (r.seiten > 1 ? ' (' + r.seiten + ' Seiten)' : '') : 'Foto'); })
+      .catch(function () { $('#lzLetzter').innerHTML = '<div class="lz-meldung rot"><b>' + (pdf ? 'PDF' : 'Foto') + ' konnte nicht gelesen werden.</b></div>'; ton('schlecht'); })
+      .then(function () { $('#btnLzFoto').disabled = $('#btnLzDatei').disabled = false; });
+  }
+  // PDF/Foto am Computer einfach in die Lieferantenprüfung ziehen
+  (function () {
+    var zaehler = 0, aufLp = function () { return (aktuelleSeite === 'lp' || aktuelleSeite === 'lpzettel') && LP.vorgang; };
+    document.addEventListener('dragenter', function (e) { if (!aufLp()) return; e.preventDefault(); zaehler++; $('#ablage').hidden = false; });
+    document.addEventListener('dragover', function (e) { if (!aufLp()) return; e.preventDefault(); if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy'; });
+    document.addEventListener('dragleave', function () { if (--zaehler <= 0) { zaehler = 0; $('#ablage').hidden = true; } });
+    document.addEventListener('drop', function (e) {
+      zaehler = 0; $('#ablage').hidden = true;
+      if (!aufLp()) return;
+      e.preventDefault();
+      var d = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+      if (d) { audioBereit(); zettelDatei(d); }
+    });
+  })();
   // Zettel fotografieren: ein Foto → alle Codes darauf werden einmal gelesen, danach ist Schluss.
   $('#btnLzFoto').addEventListener('click', function () { audioBereit(); $('#dateiZettel').value = ''; $('#dateiZettel').click(); });
   $('#btnLzDatei').addEventListener('click', function () { audioBereit(); $('#dateiZettelWahl').value = ''; $('#dateiZettelWahl').click(); });
-  function zettelFotoGewaehlt() {
-    var datei = this.files && this.files[0]; if (!datei) return;
-    $('#lzLetzter').innerHTML = '<div class="lz-bereit"><div class="spinner"></div><div><b>Codes werden gelesen …</b><small>Jeder Code auf dem Zettel wird genau einmal übernommen.</small></div></div>';
-    $('#btnLzFoto').disabled = $('#btnLzDatei').disabled = true;
-    ladeBild(datei).then(alleCodesAusBild).then(function (texte) { lpZettelCodes(texte, 'Foto'); })
-      .catch(function () { $('#lzLetzter').innerHTML = '<div class="lz-meldung rot"><b>Foto konnte nicht gelesen werden.</b></div>'; ton('schlecht'); })
-      .then(function () { $('#btnLzFoto').disabled = $('#btnLzDatei').disabled = false; });
-  }
+  function zettelFotoGewaehlt() { var d = this.files && this.files[0]; if (d) zettelDatei(d); }
   $('#dateiZettel').addEventListener('change', zettelFotoGewaehlt);
   $('#dateiZettelWahl').addEventListener('change', zettelFotoGewaehlt);
   $('#btnLzLeeren').addEventListener('click', function () {
