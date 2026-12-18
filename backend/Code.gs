@@ -118,6 +118,7 @@ function verarbeite_(req) {
     case 'lpSucheCodes':      return lpSucheCodes_(req);
     case 'lpZettelAblegen':   return lpZettelAblegen_(u, req);
     case 'zettelLaden':       return zettelLaden_(req);
+    case 'lpZettelLoeschen':  return lpZettelLoeschen_(u, req);
     case 'lpFotos':           return lpFotos_(req);
     case 'lieferantenListe':  return lieferantenListe_();
     case 'lieferantSpeichern':return lieferantSpeichern_(u, req);
@@ -954,6 +955,21 @@ function lpFotos_(req) {
     liste.push({ id: String(r[F.id - 1]), dateiname: String(r[F.datei - 1]), partie: String(r[F.partie - 1]), aufnahme: datumIso_(r[F.aufnahme - 1]), benutzer: String(r[F.benutzer - 1]), vorschau: v });
   });
   return { fotos: liste };
+}
+/** Zettel-Datei aus einer Lieferantenprüfung entfernen (Datei in den Drive-Papierkorb). Die gescannten Codes bleiben. */
+function lpZettelLoeschen_(u, req) {
+  var lock = LockService.getScriptLock(); lock.waitLock(30000);
+  try {
+    var sh = blatt_('lp'), v = String(req.vorgang || ''), id = String(req.id || ''), z = findeZeile_(sh, L.vorgang, v);
+    if (!z) throw fehler_('Lieferantenprüfung nicht gefunden.', 'EINGABE');
+    var teile = String(sh.getRange(z, L.zettel).getValue() || '').split(',').filter(String);
+    var rest = teile.filter(function (t) { return t.split('|')[0] !== id; });
+    if (rest.length === teile.length) throw fehler_('Zettel nicht gefunden.', 'EINGABE');
+    sh.getRange(z, L.zettel).setValue(rest.join(','));
+    try { DriveApp.getFileById(id).setTrashed(true); } catch (x) {}
+    protokoll_(u.login, 'Zettel gelöscht', v + ' · ' + id);
+  } finally { lock.releaseLock(); }
+  return lpLaden_(v);
 }
 function zettelLaden_(req) {
   var d = DriveApp.getFileById(String(req.id || ''));
