@@ -1,7 +1,7 @@
 /* Warenfoto & Prüfung – App (Version 2) */
 (function () {
   'use strict';
-  var VERSION = '2.0.0';
+  var VERSION = '2.1.0';
   var API = (window.WF_CONFIG && window.WF_CONFIG.api) || '';
   var FORMATE = ['QRCode', 'MicroQRCode', 'Aztec', 'DataMatrix'];
 
@@ -37,7 +37,8 @@
     kreuz: '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>',
     doppelt: '<svg viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 00-2-2H6a2 2 0 00-2 2v8a2 2 0 002 2h2"/></svg>',
     scanner: '<svg viewBox="0 0 24 24"><path d="M4 5h11l3 5v3H8l-4-4z"/><path d="M8 13l-1 6h4l1-6M15 5l1-2"/></svg>',
-    kamera: '<svg viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="14" rx="2"/><circle cx="12" cy="13" r="4"/><path d="M8 6l2-3h4l2 3"/></svg>'
+    kamera: '<svg viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="14" rx="2"/><circle cx="12" cy="13" r="4"/><path d="M8 6l2-3h4l2 3"/></svg>',
+    muell: '<svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>'
   };
 
   /* ================= Ton & Vibration ================= */
@@ -251,8 +252,8 @@
   /** Hinweise auf der Startseite: unterbrochene Arbeit fortsetzen, App installieren */
   function startHinweise() {
     var h = [], m = lokal.get('mehrfach'), o = lokal.get('dokuOffen');
-    if (m && m.items && m.items.length) h.push('<button class="hinweis" data-h="mehrfach">' + ICON.scanner + '<span><b>Mehrfachprüfung fortsetzen</b><small>' + mehrzahl(m.items.length, 'Artikel', 'Artikel') + ' in der Prüfliste</small></span></button>');
-    if (o && o.items && o.items.length) h.push('<button class="hinweis" data-h="doku">' + ICON.kamera + '<span><b>Fotodokumentation fortsetzen</b><small>' + mehrzahl(o.items.length, 'Artikel', 'Artikel') + ' noch ohne Fotos' + (o.lieferant ? ' · ' + esc(o.lieferant) : '') + '</small></span></button>');
+    if (m && m.items && m.items.length) h.push('<div class="hinweis-zeile"><button class="hinweis" data-h="mehrfach">' + ICON.scanner + '<span><b>Mehrfachprüfung fortsetzen</b><small>' + mehrzahl(m.items.length, 'Artikel', 'Artikel') + ' in der Prüfliste</small></span></button><button class="hinweis-weg" data-h="mehrfachweg" aria-label="Löschen">' + ICON.muell + '</button></div>');
+    if (o && o.items && o.items.length) h.push('<div class="hinweis-zeile"><button class="hinweis" data-h="doku">' + ICON.kamera + '<span><b>Fotodokumentation fortsetzen</b><small>' + mehrzahl(o.items.length, 'Artikel', 'Artikel') + ' noch ohne Fotos' + (o.lieferant ? ' · ' + esc(o.lieferant) : '') + '</small></span></button><button class="hinweis-weg" data-h="dokuweg" aria-label="Löschen">' + ICON.muell + '</button></div>');
     var ios = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
     var standalone = window.navigator.standalone === true || (window.matchMedia && matchMedia('(display-mode: standalone)').matches);
     if (!standalone && !lokal.get('installAus')) {
@@ -267,6 +268,8 @@
         if (x === 'mehrfach') mehrfachOeffnen();
         if (x === 'doku') dokuFortsetzen();
         if (x === 'installzu') { lokal.set('installAus', true); startHinweise(); }
+        if (x === 'mehrfachweg') frage('Prüfliste löschen?', 'Die unterbrochene Mehrfachprüfung wird gelöscht.', 'Löschen').then(function (j) { if (j) { lokal.del('mehrfach'); startHinweise(); } });
+        if (x === 'dokuweg') frage('Offene Fotodokumentation löschen?', 'Die gemerkten Artikel ohne Fotos werden verworfen.', 'Löschen').then(function (j) { if (j) { lokal.del('dokuOffen'); startHinweise(); } });
         if (x === 'install' && installEreignis) { installEreignis.prompt(); installEreignis.userChoice.then(function () { installEreignis = null; startHinweise(); }); }
       };
     });
@@ -388,13 +391,43 @@
     }
     return zxingBereit;
   }
-  function leseCodes(bild, gruendlich) {
+  function leseCodes(bild, gruendlich, max) {
     return zxing().then(function () {
-      return window.ZXingWASM.readBarcodes(bild, { formats: FORMATE, tryHarder: true, tryRotate: true, tryInvert: true, tryDownscale: true, tryDenoise: !!gruendlich, maxNumberOfSymbols: 4 });
+      return window.ZXingWASM.readBarcodes(bild, { formats: FORMATE, tryHarder: true, tryRotate: true, tryInvert: true, tryDownscale: true, tryDenoise: !!gruendlich, maxNumberOfSymbols: max || 4 });
     }).then(function (r) { return r.filter(function (x) { return x.isValid && x.text; }); });
   }
   var scanCanvas = document.createElement('canvas');
   var scanCtx = scanCanvas.getContext('2d', { willReadFrequently: true });
+  /** Alle Codes auf einem Foto (z. B. ganzer Wareneingabezettel). Jeder Code-Inhalt nur einmal,
+      sortiert von oben nach unten. Zusätzlich in Kacheln gelesen, damit auch kleine Codes gefunden werden. */
+  function alleCodesAusBild(bild) {
+    var w = bild.width || bild.naturalWidth, h = bild.height || bild.naturalHeight;
+    var gefunden = {}, c = document.createElement('canvas'), ctx = c.getContext('2d', { willReadFrequently: true });
+    var laeufe = [[0, 0, w, h, 3000]];
+    [2, 3].forEach(function (n) {
+      var kw = Math.min(w, w / n * 1.35), kh = Math.min(h, h / n * 1.35);
+      for (var i = 0; i < n; i++) for (var j = 0; j < n; j++) laeufe.push([Math.max(0, Math.min(w - kw, i * w / n - (kw - w / n) / 2)), Math.max(0, Math.min(h - kh, j * h / n - (kh - h / n) / 2)), kw, kh, 2000]);
+    });
+    var kette = Promise.resolve();
+    laeufe.forEach(function (l) {
+      kette = kette.then(function () {
+        var f = Math.min(1, l[4] / Math.max(l[2], l[3]));
+        c.width = Math.round(l[2] * f); c.height = Math.round(l[3] * f);
+        ctx.drawImage(bild, l[0], l[1], l[2], l[3], 0, 0, c.width, c.height);
+        return leseCodes(ctx.getImageData(0, 0, c.width, c.height), true, 60).then(function (r) {
+          r.forEach(function (x) {
+            if (gefunden[x.text]) return;
+            var p = x.position && x.position.topLeft ? x.position.topLeft : { x: 0, y: 0 };
+            gefunden[x.text] = { text: x.text, y: l[1] + p.y / f, x: l[0] + p.x / f };
+          });
+        }).catch(function () {});
+      });
+    });
+    return kette.then(function () {
+      return Object.keys(gefunden).map(function (k) { return gefunden[k]; })
+        .sort(function (a, b) { return Math.abs(a.y - b.y) > h * 0.03 ? a.y - b.y : a.x - b.x; }).map(function (x) { return x.text; });
+    });
+  }
   function bildDatenAusQuelle(quelle, w, h, max) {
     var f = Math.min(1, max / Math.max(w, h));
     scanCanvas.width = Math.round(w * f); scanCanvas.height = Math.round(h * f);
@@ -507,11 +540,14 @@
      Liefert Promise<{text, format, wert, manuell}> | null (abgebrochen) | {fertig:true}.
      Mit opt.fortlaufend(erg) bleibt der Scan offen und meldet jeden Code einzeln. */
   var scan = null, kameraErzwungen = false;
+  // Kamera-Sperre: ein Code, der gerade gelesen wurde, wird nicht noch einmal genommen,
+  // solange er im Bild bleibt. Erst wenn er 1,5 s nicht mehr zu sehen war, zählt er wieder.
+  var kamSperre = { text: null, bis: 0 };
   function mitKamera() { return kameraErzwungen || G().kameraScan || !scannerAktiv(); }
   function scanneCode(opt) {
     return new Promise(function (resolve) {
       if (scan) scan.beenden(null);
-      var s = scan = { aktiv: true, pause: false, start: Date.now(), opt: opt, ignoriere: {} };
+      var s = scan = { aktiv: true, pause: false, start: Date.now(), opt: opt };
       s.beenden = function (erg) { if (!s.aktiv) return; s.aktiv = false; if (scan === s) scan = null; $('#kamMeldung').hidden = true; resolve(erg); };
       $('#kamSchritt').textContent = opt.schritt || '';
       $('#kamText').textContent = opt.text || 'Code scannen';
@@ -534,7 +570,10 @@
       s.meldung = meldung;
       s.treffer = function (text, format, manuell) {
         var jetzt = Date.now();
-        if (format !== 'Handscanner' && !manuell && s.ignoriere.text === text && jetzt < s.ignoriere.bis) return;   // Kamera sieht denselben Code noch
+        if (format !== 'Handscanner' && !manuell) {
+          if (kamSperre.text === text && jetzt < kamSperre.bis) { kamSperre.bis = jetzt + 1500; return; }   // Kamera sieht denselben Code noch
+          kamSperre = { text: text, bis: jetzt + 1500 };
+        }
         var p = opt.pruefe(text);
         var erg = { text: text, format: format, wert: p.wert, manuell: !!manuell, mehr: p.mehr };
         if (p.ok) {
@@ -542,7 +581,6 @@
           if (!opt.fortlaufend) ton('piep');
           $('#scanRahmen').classList.add('treffer');
           if (opt.fortlaufend) {
-            s.ignoriere = { text: text, bis: jetzt + 2500 };
             setTimeout(function () { $('#scanRahmen').classList.remove('treffer'); }, 250);
             opt.fortlaufend(erg);
             return;
@@ -551,7 +589,6 @@
           return;
         }
         if (p.hinweis) {   // nicht blockierend: weiter scannen, Hinweis anzeigen
-          if (format !== 'Handscanner' && jetzt - s.start < 1500) return;
           if (!$('#kamMeldung').hidden && s.hinweisText === text) return;
           s.hinweisText = text;
           if (format === 'Handscanner') ton('warnung');
@@ -561,13 +598,13 @@
         }
         ton('schlecht');
         s.pause = true;
-        s.ignoriere = { text: text, bis: jetzt + 2500 };
         meldung('<div>' + esc(p.fehler) + '</div>' + (p.roh != null ? '<pre>' + esc(p.roh) + '</pre>' : ''),
           '<button class="btn btn-primaer btn-gross" data-k="weiter">Erneut scannen</button>' + (p.trotzdem ? '<button class="btn btn-sekundaer" style="width:100%" data-k="trotzdem">' + esc(p.trotzdem) + '</button>' : ''));
         $$('#kamMeldung [data-k]').forEach(function (b) {
           b.onclick = function () {
             $('#kamMeldung').hidden = true;
             if (b.dataset.k === 'trotzdem') { s.pause = false; if (opt.fortlaufend) opt.fortlaufend(erg); else s.beenden(erg); return; }
+            kamSperre = { text: text, bis: Date.now() + 1500 };
             setTimeout(function () { s.pause = false; scanner.fokus(); }, 300);
           };
         });
@@ -803,9 +840,22 @@
       var nr = m.items.length - i;
       var st = x.art === 'gruen' ? (x.dokumentiert ? '<span class="status ok">✓ ' + (x.fotos ? mehrzahl(x.fotos, 'Foto', 'Fotos') : 'ohne Foto') + '</span>' : '<span class="status ok">✓ geprüft</span>')
         : x.art === 'gelb' ? '<span class="status wartet">doppelt</span>' : '<span class="status fehler">✗ stimmt nicht</span>';
-      return '<li class="pl-zeile ' + x.art + '"><span class="pl-nr">' + nr + '</span><span class="pl-text"><b>' + esc(x.art === 'rot' ? x.paWare + ' ≠ ' + x.paZettel : x.partie) + '</b><small>' + uhrzeit(x.zeit) + (x.art === 'rot' ? ' · Ware ' + esc(x.paWare) + ', Zettel ' + esc(x.paZettel) : '') + '</small></span>' + st + '</li>';
-    }).join('') : '<li class="leer">Noch keine Artikel geprüft.<br>Tippe auf „Artikel scannen“' + (scannerAktiv() ? ' oder scanne direkt mit dem Handscanner' : '') + '.</li>';
+      return '<li class="pl-zeile ' + x.art + '"><span class="pl-nr">' + nr + '</span><span class="pl-text"><b>' + esc(x.art === 'rot' ? x.paWare + ' ≠ ' + x.paZettel : x.partie) + '</b><small>' + uhrzeit(x.zeit) + (x.art === 'rot' ? ' · Ware ' + esc(x.paWare) + ', Zettel ' + esc(x.paZettel) : '') + '</small></span>' + st +
+        '<button class="mini-weg" data-mf="' + esc(x.id) + '" aria-label="Löschen">' + ICON.muell + '</button></li>';
+    }).join('') + '' : '<li class="leer">Noch keine Artikel geprüft.<br>Tippe auf „Artikel scannen“' + (scannerAktiv() ? ' oder scanne direkt mit dem Handscanner' : '') + '.</li>';
   }
+  $('#mfListe').addEventListener('click', function (e) {
+    var b = e.target.closest('[data-mf]'); if (!b) return;
+    var m = M(); if (!m) return;
+    var x = m.items.filter(function (i) { return i.id === b.dataset.mf; })[0]; if (!x) return;
+    frage('Eintrag löschen?', (x.partie || x.paWare + ' ≠ ' + x.paZettel) + ' wird aus der Prüfliste gelöscht.', 'Löschen').then(function (j) {
+      if (!j) return;
+      m.items = m.items.filter(function (i) { return i.id !== x.id; }); lokal.set('mehrfach', m); mehrfachZeichnen(m);
+      // auch im Prüfprotokoll löschen (falls schon gesendet) bzw. aus der Warteschlange nehmen
+      warteschlange.entfernen(x.pruefungId).catch(function () {}).then(function () { api('pruefungLoeschen', { id: x.pruefungId }).catch(function () {}); });
+      toast('Gelöscht.');
+    });
+  });
   $('#mfSofort').addEventListener('change', function () { var m = M() || mNeu(); m.sofort = this.checked; lokal.set('mehrfach', m); });
   $('#btnMfScan').addEventListener('click', function () { audioBereit(); mehrfachSchleife(); });
   $('#btnMfFertig').addEventListener('click', function () { mehrfachFertig(); });
@@ -832,8 +882,8 @@
           return;
         }
       } else if (e.art === 'gelb') {
-        kamErgebnis('gelb', 'SCHON GEPRÜFT', e.partie, 'Diese Partie ist bereits in der Prüfliste – wird nicht doppelt gezählt.', 2500);
-        ton('warnung');
+        kamErgebnis('gruen', 'PARTIE STIMMT', e.partie, 'Schon in der Prüfliste – zählt nicht doppelt.', 1800);
+        ton('gut');
       } else {
         kamErgebnis('rot', 'PARTIE STIMMT NICHT', '', '<span class="ke-vgl">Ware <b>' + esc(e.paWare) + '</b> · Zettel <b>' + esc(e.paZettel) + '</b></span>Bitte prüfen und erneut scannen.');
         ton('schlecht');
@@ -963,10 +1013,24 @@
       if (mehr) html.push('<li class="fl-kopf"><b>' + esc(it.partie) + '</b><span class="leise">' + (it.fotos.length ? mehrzahl(it.fotos.length, 'Foto', 'Fotos') : (i >= d.i && d.pausiert ? 'offen – später fortsetzen' : 'ohne Foto')) + '</span></li>');
       it.fotos.forEach(function (f) {
         var st = f.status === 'ok' ? '<span class="status ok">✓ gespeichert</span>' : f.status === 'fehler' ? '<span class="status fehler">Fehler</span>' : '<span class="status wartet">wird gespeichert …</span>';
-        html.push('<li><img src="' + f.vorschau + '" alt=""><span class="n">' + esc(f.name) + '</span>' + st + '</li>');
+        if (f.geloescht) return;
+        html.push('<li><img src="' + f.vorschau + '" alt=""><span class="n">' + esc(f.name) + '</span>' + st + '<button class="mini-weg" data-foto="' + esc(f.clientId) + '" aria-label="Foto löschen">' + ICON.muell + '</button></li>');
       });
     });
     $('#fertigListe').innerHTML = html.join('');
+    $$('#fertigListe [data-foto]').forEach(function (b) { b.onclick = function () { fotoAusAbschlussLoeschen(b.dataset.foto); }; });
+  }
+  function fotoAusAbschlussLoeschen(cid) {
+    var f = null; doku.items.forEach(function (it) { it.fotos.forEach(function (x) { if (x.clientId === cid) f = x; }); });
+    if (!f) return;
+    frage('Foto löschen?', f.name + ' wird gelöscht.', 'Löschen').then(function (j) {
+      if (!j) return;
+      warteschlange.entfernen(cid).catch(function () {}).then(function () {
+        // war es schon hochgeladen (oder wird gerade), auch auf dem Server löschen
+        return api('fotoLoeschen', f.fotoId ? { id: f.fotoId } : { clientId: cid }).catch(function (e) { if (e.code !== 'EINGABE') throw e; });
+      }).then(function () { f.geloescht = true; fertigListe(); warteschlange.anzeigen(); toast('Foto gelöscht.'); })
+        .catch(function (e) { toast(e.message, true); });
+    });
   }
   $('#btnNaechste').addEventListener('click', function () {
     var d = doku; doku = null; ablauf = null;
@@ -1092,13 +1156,21 @@
       '<label>Bezeichnung<input name="bezeichnung" value="' + esc(lp.bezeichnung) + '" placeholder="Wareneingang"></label></div>' +
       '<label>Bemerkung<textarea name="bemerkung" rows="2" style="font-family:inherit;font-size:17px">' + esc(lp.bemerkung) + '</textarea></label>' +
       (neu ? '<p class="leise" style="font-size:14px">Angelegt von: ' + esc(Z.benutzer.name) + '</p>' : '<label>Status</label><div class="segment"><button type="button" data-s="offen">Offen</button><button type="button" data-s="abgeschlossen">Abgeschlossen</button></div>') +
-      '<p class="fehlertext" id="lpFehler"></p><div class="dlg-knoepfe"><button class="btn btn-primaer btn-gross">' + (neu ? 'Anlegen' : 'Speichern') + '</button><button type="button" class="btn btn-sekundaer" id="lpAbbr">Abbrechen</button></div></form>',
+      '<p class="fehlertext" id="lpFehler"></p><div class="dlg-knoepfe"><button class="btn btn-primaer btn-gross">' + (neu ? 'Anlegen' : 'Speichern') + '</button><button type="button" class="btn btn-sekundaer" id="lpAbbr">Abbrechen</button>' +
+      (neu ? '' : '<button type="button" class="btn btn-gefahr" id="lpWeg">' + ICON.muell + 'Lieferantenprüfung löschen</button>') + '</div></form>',
       function (k) {
         var status = lp.status || 'offen';
         var seg = function () { $$('.segment button', k).forEach(function (b) { b.classList.toggle('an', b.dataset.s === status); }); };
         $$('.segment button', k).forEach(function (b) { b.onclick = function () { status = b.dataset.s; seg(); }; }); seg();
         if (neu) setTimeout(function () { $('[name=lieferant]', k).focus(); }, 60);
         $('#lpAbbr', k).onclick = dialogZu;
+        if ($('#lpWeg', k)) $('#lpWeg', k).onclick = function () {
+          dialogZu();
+          frage('Lieferantenprüfung löschen?', lp.lieferant + ' – ' + lp.bezeichnung + ' ' + tagDe(lp.datum) + ' wird mit der ganzen Scanliste gelöscht. Fotos bleiben bei ihren Partien.', 'Löschen').then(function (j) {
+            if (!j) return;
+            api('lpLoeschen', { vorgang: lp.vorgang }).then(function (d) { LP.liste = d.liste; lokal.del('lp_' + lp.vorgang); toast('Gelöscht.'); lpListeOeffnen(); }).catch(function (e) { toast(e.message, true); });
+          });
+        };
         $('#fLp', k).onsubmit = function (e) {
           e.preventDefault();
           var f = e.target, btn = $('button.btn-primaer', k); btn.disabled = true;
@@ -1188,7 +1260,7 @@
     $$('#lpTabs button').forEach(function (b) { b.onclick = function () { LP.tab = b.dataset.t; lpZeichnen(); }; });
     var html;
     if (LP.tab === 'falsch') html = v.abw.length ? tabelle(['Partie', 'Code-Inhalt', 'Zeit', 'Benutzer'], v.abw.slice().reverse().map(function (a) {
-      return '<tr class="z-rot"><td><b>' + esc(a.partie) + '</b></td><td class="code">' + esc(a.code) + '</td><td>' + esc(datumZeit(a.zeit)) + '</td><td>' + esc(a.benutzer) + (a.wartet ? ' <span class="status wartet">wird gespeichert</span>' : '') + '</td></tr>';
+      return '<tr class="z-rot"><td><b>' + esc(a.partie) + '</b></td><td class="code">' + esc(a.code) + '</td><td>' + esc(datumZeit(a.zeit)) + '</td><td>' + esc(a.benutzer) + (a.wartet ? ' <span class="status wartet">wird gespeichert</span>' : '') + (a.id && !a.wartet ? '<button class="mini-weg" data-pr="' + esc(a.id) + '" aria-label="Löschen">' + ICON.muell + '</button>' : '') + '</td></tr>';
     })) : '<div class="leer">Keine falschen Codes.</div>';
     else {
       var l = LP.tab === 'fehlend' ? fehlend : LP.tab === 'gefunden' ? gefunden : v.pos;
@@ -1196,6 +1268,14 @@
     }
     $('#lpTabelle').innerHTML = html;
     $$('#lpTabelle [data-weg]').forEach(function (b) { b.onclick = function (e) { e.stopPropagation(); lpPositionWeg(b.dataset.weg); }; });
+    $$('#lpTabelle [data-pr]').forEach(function (b) {
+      b.onclick = function (e) {
+        e.stopPropagation();
+        frage('Falschen Scan löschen?', 'Der Eintrag verschwindet aus der Liste „Falsch“.', 'Löschen').then(function (j) {
+          if (j) api('pruefungLoeschen', { id: b.dataset.pr }).then(function (d) { lpDatenSetzen(d); toast('Gelöscht.'); }).catch(function (x) { toast(x.message, true); });
+        });
+      };
+    });
     $$('#lpTabelle [data-partie]').forEach(function (b) { b.onclick = function () { sucheOeffnen(b.dataset.partie); }; });
   }
   function tabelle(kopf, zeilen) { return '<table class="tab"><thead><tr>' + kopf.map(function (k) { return '<th>' + k + '</th>'; }).join('') + '</tr></thead><tbody>' + zeilen.join('') + '</tbody></table>'; }
@@ -1204,14 +1284,14 @@
       : p.geprueft ? '<span class="status ok">✓ geprüft ' + esc(uhrzeit(p.geprueft).slice(0, 5)) + (p.gepruefVon ? ' · ' + esc(p.gepruefVon) : '') + '</span>' + (p.fotos ? ' <span class="status foto">' + mehrzahl(p.fotos, 'Foto', 'Fotos') + '</span>' : '')
       : '<span class="status offen">offen</span>';
     if (p.wartet) st += ' <span class="status wartet">⇪</span>';
-    var weg = !p.geprueft && !p.wartet && p.id ? '<button class="mini-weg" data-weg="' + esc(p.id) + '" aria-label="Entfernen">' + ICON.kreuz + '</button>' : '';
+    var weg = !p.wartet && p.id ? '<button class="mini-weg" data-weg="' + esc(p.id) + '" aria-label="Löschen">' + ICON.muell + '</button>' : '';
     return '<tr class="' + (p.doppelt ? 'z-gelb' : p.geprueft ? 'z-gruen' : '') + '"><td>' + (p.wartet && !p.lfd ? '…' : p.lfd) + '</td><td><button class="link-partie" data-partie="' + esc(p.partie) + '">' + esc(p.partie) + '</button><small class="nur-schmal">' + esc(uhrzeit(p.zeit)) + '</small></td><td class="code">' + esc(p.code) + '</td><td>' + st + '</td><td><span class="nur-breit">' + esc(uhrzeit(p.zeit)) + '</span>' + weg + '</td></tr>';
   }
   function lpPositionWeg(id) {
     var p = lpAnsicht().pos.filter(function (x) { return x.id === id; })[0]; if (!p) return;
-    frage('Eintrag entfernen?', 'Nr. ' + p.lfd + ' · ' + p.partie + ' wird aus der Scanliste entfernt.', 'Entfernen').then(function (j) {
+    frage('Eintrag löschen?', 'Nr. ' + p.lfd + ' · ' + p.partie + ' wird aus der Scanliste gelöscht.', 'Löschen').then(function (j) {
       if (!j) return;
-      api('lpPositionLoeschen', { id: id }).then(function (d) { lpDatenSetzen(d); toast('Entfernt.'); }).catch(function (e) { toast(e.message, true); });
+      api('lpPositionLoeschen', { id: id }).then(function (d) { lpDatenSetzen(d); toast('Gelöscht.'); }).catch(function (e) { toast(e.message, true); });
     });
   }
   function lpScanAufUebersicht() { ton('warnung'); toast('Bitte zuerst „Zettel einscannen“ oder „Ware prüfen“ antippen.', true); }
@@ -1220,7 +1300,7 @@
   $('#btnLpZettel').addEventListener('click', function () { lpZettelOeffnen(); });
   function lpZettelOeffnen() {
     zeige('lpzettel');
-    $('#lzLetzter').innerHTML = '<div class="lz-bereit">' + ICON.scanner + '<div><b>Bereit zum Scannen</b><small>' + (scannerAktiv() ? 'Codes vom Wareneingabezettel nacheinander mit dem Handscanner scannen – jeder Code kommt automatisch in die Liste.' : 'Handscanner ist in den Einstellungen ausgeschaltet – bitte die Kamera benutzen.') + '</small></div></div>';
+    $('#lzLetzter').innerHTML = '<div class="lz-bereit">' + ICON.kamera + '<div><b>Zettel fotografieren</b><small>Den ganzen Wareneingabezettel aufs Foto – alle Codes werden gelesen, jeder genau einmal.' + (scannerAktiv() ? ' Oder Codes nacheinander mit dem Handscanner scannen.' : '') + '</small></div></div>';
     lpZettelZeichnen();
   }
   function lpZettelZeichnen() {
@@ -1228,48 +1308,71 @@
     $('#lzKopf').textContent = (v.lp.lieferant || '') + ' · ' + (v.lp.bezeichnung || '') + ' ' + tagDe(v.lp.datum);
     $('#lzZahl').innerHTML = '<b>' + v.pos.length + '</b> Codes/Partien in der Liste · <b>' + v.z.erwartet + '</b> verschiedene Partien' + (v.z.doppelt ? ' · <b class="t-gelb">' + v.z.doppelt + '</b> doppelt' : '');
     $('#lzTabelle').innerHTML = v.pos.length ? tabelle(['Nr.', 'Partie', 'Code-Inhalt', 'Prüfstatus', 'Scanzeit'], v.pos.slice().reverse().map(posZeile)) : '';
+    $('#btnLzLeeren').hidden = !v.pos.length;
     $$('#lzTabelle [data-weg]').forEach(function (b) { b.onclick = function (e) { e.stopPropagation(); lpPositionWeg(b.dataset.weg); }; });
   }
-  /** Ein Code vom Wareneingabezettel: alle enthaltenen Partien übernehmen */
-  function lpZettelCode(text, format) {
-    var r = PA.partienAusCode(text, Z.einst), box = $('#lzLetzter');
-    if (r.partien) r.partien = r.partien.filter(function (pa) { return /^[A-Z0-9][A-Z0-9\-]{0,39}$/.test(pa); });
-    if (r.fehler || !r.partien.length) {
-      ton('schlecht');
-      var html = '<div class="lz-meldung rot"><b>' + esc(r.fehler || 'Keine gültige Partienummer.') + '</b><pre>' + esc(text) + '</pre></div>';
-      if (aktuelleSeite === 'lpzettel') box.innerHTML = html;
-      if (aktuelleSeite === 'kamera') kamErgebnis('rot', 'NICHT ERKANNT', '', esc(r.fehler || '') + '<pre>' + esc(text.slice(0, 200)) + '</pre>');
-      return;
+  /** Codes vom Wareneingabezettel übernehmen – jeder Code-Inhalt genau einmal. */
+  function lpZettelCode(text, format) { lpZettelCodes([text], format); }
+  function lpZettelCodes(texte, format) {
+    var v = lpAnsicht(), codesDa = {}, ergebnis = [], codes = [], neuNr = v.pos.length + 1, zeit = new Date().toISOString();
+    v.pos.forEach(function (p) { codesDa[p.code] = p; });
+    texte.forEach(function (text) {
+      if (codesDa[text]) { ergebnis.push({ art: 'schon', text: text, partie: codesDa[text].partie }); return; }
+      var r = PA.partienAusCode(text, Z.einst);
+      var partien = (r.partien || []).filter(function (pa) { return /^[A-Z0-9][A-Z0-9\-]{0,39}$/.test(pa); });
+      if (!partien.length) { ergebnis.push({ art: 'fehler', text: text, fehler: r.fehler || 'Keine gültige Partienummer.' }); return; }
+      codesDa[text] = { partie: partien.join(', ') };
+      var cid = uuid();
+      codes.push({ clientId: cid, code: text, partien: partien, zeit: zeit });
+      partien.forEach(function (pa) { ergebnis.push({ art: v.erste[pa] ? 'doppelt' : 'neu', text: text, partie: pa, nr: neuNr++ }); v.erste[pa] = v.erste[pa] || true; });
+    });
+    if (codes.length) {
+      var item = { typ: 'lpzettel', clientId: codes[0].clientId, erstellt: Date.now(), daten: { vorgang: LP.vorgang, codes: codes } };
+      LP.offen.push(item);
+      warteschlange.hinzufuegen(item);
     }
-    var v = lpAnsicht(), doppelt = r.partien.filter(function (pa) { return v.erste[pa]; });
-    var cid = uuid(), zeit = new Date().toISOString();
-    var item = { typ: 'lpzettel', clientId: cid, erstellt: Date.now(), daten: { vorgang: LP.vorgang, codes: [{ clientId: cid, code: text, partien: r.partien, zeit: zeit }] } };
-    LP.offen.push(item);
-    warteschlange.hinzufuegen(item);
-    var neuNr = v.pos.length + 1;
-    ton(doppelt.length ? 'warnung' : 'piep');
-    var txt = r.partien.map(function (pa, i) { return '<span class="' + (doppelt.indexOf(pa) >= 0 ? 't-gelb' : 't-gruen') + '">Nr. ' + (neuNr + i) + ' · ' + esc(pa) + (doppelt.indexOf(pa) >= 0 ? ' – DOPPELT' : '') + '</span>'; }).join('<br>');
-    if (aktuelleSeite === 'lpzettel') {
-      box.innerHTML = '<div class="lz-meldung ' + (doppelt.length ? 'gelb' : 'gruen') + '"><b>' + (doppelt.length ? 'Übernommen – doppelt markiert' : (r.partien.length > 1 ? r.partien.length + ' Partien übernommen' : 'Übernommen')) + '</b><div class="lz-gross">' + txt + '</div><small>' + esc(format || '') + ' · ' + uhrzeit(zeit) + '</small></div>';
-      lpZettelZeichnen();
-    } else if (aktuelleSeite === 'kamera') {
-      kamErgebnis(doppelt.length ? 'gelb' : 'gruen', doppelt.length ? 'DOPPELT' : 'ÜBERNOMMEN', r.partien.join(', '), doppelt.length ? 'Schon in der Liste – als doppelt markiert.' : 'Nr. ' + neuNr + (r.partien.length > 1 ? '–' + (neuNr + r.partien.length - 1) : ''), 1400);
-      scanInfo(lpZettelInfo());
-    }
+    var neu = ergebnis.filter(function (e) { return e.art === 'neu' || e.art === 'doppelt'; }).length;
+    var schon = ergebnis.filter(function (e) { return e.art === 'schon'; }).length;
+    var fehler = ergebnis.filter(function (e) { return e.art === 'fehler'; }).length;
+    ton(neu ? (fehler ? 'warnung' : 'gut') : fehler ? 'schlecht' : 'warnung');
+    var farbe = neu ? (fehler ? 'gelb' : 'gruen') : fehler ? 'rot' : 'gelb';
+    var titel = format === 'Foto' ? (texte.length ? mehrzahl(texte.length, 'Code', 'Codes') + ' auf dem Foto erkannt' : 'Kein Code auf dem Foto gefunden')
+      : neu ? 'Übernommen' : schon ? 'Schon in der Liste' : 'Nicht erkannt';
+    var zusammen = [neu ? neu + ' übernommen' : '', schon ? schon + ' schon in der Liste (nicht nochmal genommen)' : '', fehler ? fehler + ' ohne Partienummer' : ''].filter(Boolean).join(' · ');
+    var zeilen = ergebnis.map(function (e) {
+      if (e.art === 'neu') return '<div>✓ Nr. ' + e.nr + ' · <b>' + esc(e.partie) + '</b></div>';
+      if (e.art === 'doppelt') return '<div>✓ Nr. ' + e.nr + ' · <b>' + esc(e.partie) + '</b> – Partie doppelt</div>';
+      if (e.art === 'schon') return '<div class="blass">= ' + esc(e.partie) + ' – Code schon in der Liste</div>';
+      return '<div>✗ ' + esc(e.fehler) + '<pre>' + esc(e.text.slice(0, 200)) + '</pre></div>';
+    }).join('');
+    $('#lzLetzter').innerHTML = '<div class="lz-meldung ' + (texte.length ? farbe : 'rot') + '"><b>' + esc(titel) + '</b>' + (zusammen ? '<div class="lz-zus">' + esc(zusammen) + '</div>' : '') +
+      '<div class="lz-zeilen">' + zeilen + '</div><small>' + esc(format || '') + ' · ' + uhrzeit(zeit) + '</small></div>';
+    lpZettelZeichnen();
   }
-  function lpZettelInfo() { var v = lpAnsicht(); return '<b>' + v.pos.length + '</b> in der Liste · <b>' + v.z.erwartet + '</b> Partien' + (v.z.doppelt ? ' · <b class="t-gelb">' + v.z.doppelt + '</b> doppelt' : ''); }
+  // Zettel fotografieren: ein Foto → alle Codes darauf werden einmal gelesen, danach ist Schluss.
+  $('#btnLzFoto').addEventListener('click', function () { audioBereit(); $('#dateiZettel').value = ''; $('#dateiZettel').click(); });
+  $('#btnLzDatei').addEventListener('click', function () { audioBereit(); $('#dateiZettelWahl').value = ''; $('#dateiZettelWahl').click(); });
+  function zettelFotoGewaehlt() {
+    var datei = this.files && this.files[0]; if (!datei) return;
+    $('#lzLetzter').innerHTML = '<div class="lz-bereit"><div class="spinner"></div><div><b>Codes werden gelesen …</b><small>Jeder Code auf dem Zettel wird genau einmal übernommen.</small></div></div>';
+    $('#btnLzFoto').disabled = $('#btnLzDatei').disabled = true;
+    ladeBild(datei).then(alleCodesAusBild).then(function (texte) { lpZettelCodes(texte, 'Foto'); })
+      .catch(function () { $('#lzLetzter').innerHTML = '<div class="lz-meldung rot"><b>Foto konnte nicht gelesen werden.</b></div>'; ton('schlecht'); })
+      .then(function () { $('#btnLzFoto').disabled = $('#btnLzDatei').disabled = false; });
+  }
+  $('#dateiZettel').addEventListener('change', zettelFotoGewaehlt);
+  $('#dateiZettelWahl').addEventListener('change', zettelFotoGewaehlt);
+  $('#btnLzLeeren').addEventListener('click', function () {
+    frage('Ganze Scanliste löschen?', 'Alle Einträge vom Wareneingabezettel werden entfernt. Danach kann der Zettel neu eingescannt werden.', 'Alles löschen').then(function (j) {
+      if (!j) return;
+      api('lpListeLeeren', { vorgang: LP.vorgang }).then(function (d) { lpDatenSetzen(d); $('#lzLetzter').innerHTML = ''; toast('Scanliste gelöscht.'); }).catch(function (e) { toast(e.message, true); });
+    });
+  });
   $('#formLz').addEventListener('submit', function (e) {
     e.preventDefault();
     var t = $('#lzEingabe').value.trim(); if (!t) return;
     $('#lzEingabe').value = '';
     lpZettelCode(t, 'eingegeben');
-  });
-  $('#btnLzKamera').addEventListener('click', function () {
-    audioBereit(); kameraErzwungen = true;
-    scanneCode({ schritt: 'Wareneingabezettel', text: 'Codes nacheinander scannen', ohneManuell: true, fertigText: 'Fertig', info: lpZettelInfo(), ergebnisBleibt: true,
-      pruefe: function () { return { ok: true, wert: '' }; },
-      fortlaufend: function (erg) { lpZettelCode(erg.text, erg.format); }
-    }).then(function () { kameraErzwungen = false; kamera.stopp(); lpZettelOeffnen(); });
   });
   $('#btnLzFertig').addEventListener('click', function () { lpOeffnen(LP.vorgang); });
 
@@ -1310,14 +1413,14 @@
     if (art === 'gruen') {
       ton('gut');
       var sofort = $('#lpSofort').checked;
-      kamErgebnis('gruen', 'PARTIE GEFUNDEN', partie, lpZaehlerHtml(), sofort ? 900 : 1500);
+      kamErgebnis('gruen', 'PARTIE STIMMT', partie, lpZaehlerHtml(), sofort ? 900 : 1300);
       if (sofort && scan) scan.beenden({ sofortFoto: partie, pruefungId: cid });
     } else if (art === 'gelb') {
-      ton('warnung');
-      kamErgebnis('gelb', 'BEREITS GEPRÜFT', partie, 'Um ' + esc(uhrzeit(p.geprueft).slice(0, 5)) + (p.gepruefVon ? ' von ' + esc(p.gepruefVon) : '') + ' – wird nicht doppelt gezählt.', 2500);
+      ton('gut');
+      kamErgebnis('gruen', 'PARTIE STIMMT', partie, 'Schon geprüft um ' + esc(uhrzeit(p.geprueft).slice(0, 5)) + (p.gepruefVon ? ' von ' + esc(p.gepruefVon) : '') + ' – zählt nicht doppelt.', 1800);
     } else {
       ton('schlecht');
-      kamErgebnis('rot', 'NICHT IN DER LISTE', partie, 'Diese Partie steht nicht auf dem Wareneingabezettel von ' + esc(v.lp.lieferant || '') + '.');
+      kamErgebnis('rot', 'PARTIE STIMMT NICHT', partie, 'Steht nicht auf dem Wareneingabezettel von ' + esc(v.lp.lieferant || '') + '.');
     }
   }
   $('#btnLpDoku').addEventListener('click', function () { lpDokuStarten(undefined); });
@@ -1385,7 +1488,7 @@
     erledigt: function (item, d) {
       if (item.typ === 'foto') {
         var alle = doku ? doku.items : (ablauf && ablauf.fotos ? [ablauf] : []);
-        alle.forEach(function (it) { it.fotos.forEach(function (f) { if (f.clientId === item.clientId) { f.status = 'ok'; f.name = d.dateiname; } }); });
+        alle.forEach(function (it) { it.fotos.forEach(function (f) { if (f.clientId === item.clientId) { f.status = 'ok'; f.name = d.dateiname; f.fotoId = d.fotoId; } }); });
         if (aktuelleSeite === 'fertig') fertigListe();
         if (ablauf && aktuelleSeite === 'kamera' && $('#kamUntenFoto').hidden === false) {
           var gesp = ablauf.fotos.filter(function (f) { return f.status === 'ok'; }).length;
@@ -1489,17 +1592,19 @@
     var e = $('#suchErgebnis');
     e.innerHTML = '<div class="leer"><div class="spinner" style="margin:0 auto"></div><div style="margin-top:10px">Suche ' + esc(t) + ' …</div></div>';
     api('partieSuchen', { partie: t }).then(function (d) {
-      if (!d.gefunden) {
+      if (!d.gefunden || !d.fotos.length) {
         e.innerHTML = '<div class="leer"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9 9l6 6M15 9l-6 6"/></svg><div>Keine Fotos zu <b>' + esc(d.partie) + '</b> gefunden.</div></div>' + vorgangChips(d.vorgaenge) +
-          (d.vorschlaege.length ? '<div class="leise" style="font-weight:700">Meintest du?</div><div class="chips">' + d.vorschlaege.map(function (p) { return '<button class="chip" data-p="' + esc(p) + '">' + esc(p) + '</button>'; }).join('') + '</div>' : '');
+          ((d.vorschlaege || []).length ? '<div class="leise" style="font-weight:700">Meintest du?</div><div class="chips">' + d.vorschlaege.map(function (p) { return '<button class="chip" data-p="' + esc(p) + '">' + esc(p) + '</button>'; }).join('') + '</div>' : '');
       } else {
         galerie = d.fotos.map(function (f) { f.partie = d.partie; return f; });
         e.innerHTML = '<div class="erg-kopf"><h2>' + esc(d.partie) + '</h2><span class="leise">' + mehrzahl(d.fotos.length, 'Foto', 'Fotos') + '</span></div>' + vorgangChips(d.vorgaenge) + '<div class="galerie">' +
           d.fotos.map(function (f, i) {
-            return '<button class="bild-karte" data-i="' + i + '"><div class="bk-bild" style="background-image:url(data:image/jpeg;base64,' + f.vorschau + ')"></div>' +
-              '<div class="bk-text"><b>' + esc(f.dateiname) + '</b>' + esc(datumZeit(f.aufnahme)) + '<br>' + esc(f.benutzer) + '</div></button>';
+            return '<div class="bild-rahmen"><button class="bild-karte" data-i="' + i + '"><div class="bk-bild" style="background-image:url(data:image/jpeg;base64,' + f.vorschau + ')"></div>' +
+              '<div class="bk-text"><b>' + esc(f.dateiname) + '</b>' + esc(datumZeit(f.aufnahme)) + '<br>' + esc(f.benutzer) + '</div></button>' +
+              '<button class="bk-weg" data-weg="' + i + '" aria-label="Foto löschen">' + ICON.muell + '</button></div>';
           }).join('') + '</div>';
         $$('.bild-karte', e).forEach(function (b) { b.onclick = function () { lightboxAuf(+b.dataset.i); }; });
+        $$('.bk-weg', e).forEach(function (b) { b.onclick = function () { galerieFotoLoeschen(+b.dataset.weg); }; });
       }
       $$('.chip[data-p]', e).forEach(function (c) { c.onclick = function () { suchen(c.dataset.p); }; });
       $$('.chip-lp', e).forEach(function (c) { c.onclick = function () { lpOeffnen(c.dataset.v); }; });
@@ -1528,6 +1633,18 @@
     }).catch(function (e) { $('#lbLaden').hidden = true; toast(e.message, true); });
   }
   $('#lbZu').addEventListener('click', function () { zurueck(false); });
+  $('#lbLoeschen').addEventListener('click', function () { galerieFotoLoeschen(lbIndex); });
+  function galerieFotoLoeschen(i) {
+    var f = galerie[i]; if (!f) return;
+    frage('Foto löschen?', f.dateiname + ' wird gelöscht (liegt danach 30 Tage im Papierkorb von Google Drive).', 'Löschen').then(function (j) {
+      if (!j) return;
+      api('fotoLoeschen', { id: f.id }).then(function () {
+        toast(f.dateiname + ' gelöscht.');
+        if (!$('#lightbox').hidden) zurueck(false);
+        suchen(f.partie);
+      }).catch(function (e) { toast(e.message, true); });
+    });
+  }
   $('#lbZurueck').addEventListener('click', function () { lbZeige(lbIndex - 1); });
   $('#lbWeiter').addEventListener('click', function () { lbZeige(lbIndex + 1); });
   document.addEventListener('keydown', function (e) {

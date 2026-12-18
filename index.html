@@ -211,17 +211,21 @@
   <!-- Lieferantenprüfung: Zettel scannen -->
   <section class="seite" id="s-lpzettel">
     <div class="leise lz-kopf" id="lzKopf"></div>
+    <button class="btn btn-primaer btn-gross" id="btnLzFoto"><svg viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="14" rx="2"/><circle cx="12" cy="13" r="4"/><path d="M8 6l2-3h4l2 3"/></svg>Zettel fotografieren</button>
+    <div class="lp-aktionen" style="margin-top:10px">
+      <button class="btn btn-sekundaer" id="btnLzDatei"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-8 9"/></svg>Foto auswählen</button>
+      <button class="btn btn-sekundaer" id="btnLzFertig">Fertig</button>
+    </div>
+    <input type="file" accept="image/*" capture="environment" id="dateiZettel" hidden>
+    <input type="file" accept="image/*" id="dateiZettelWahl" hidden>
     <div id="lzLetzter"></div>
     <form class="such-zeile lz-eingabe" id="formLz">
       <input id="lzEingabe" placeholder="Code eintippen oder einfügen …" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" enterkeyhint="done">
       <button class="btn btn-sekundaer" type="submit">Übernehmen</button>
     </form>
-    <div class="lp-aktionen">
-      <button class="btn btn-sekundaer" id="btnLzKamera"><svg viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="14" rx="2"/><circle cx="12" cy="13" r="4"/></svg>Kamera</button>
-      <button class="btn btn-primaer" id="btnLzFertig">Fertig</button>
-    </div>
     <div class="leise lz-zahl" id="lzZahl"></div>
     <div id="lzTabelle" class="tab-rahmen"></div>
+    <button class="btn btn-gefahr" id="btnLzLeeren" hidden style="margin-top:14px"><svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>Ganze Liste löschen</button>
   </section>
 
   <!-- Abschluss -->
@@ -321,7 +325,7 @@
   <div class="lb-bild"><img id="lbBild" alt=""><div class="spinner" id="lbLaden"></div></div>
   <button class="lb-pfeil lb-links" id="lbZurueck" aria-label="Vorheriges"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
   <button class="lb-pfeil lb-rechts" id="lbWeiter" aria-label="Nächstes"><svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></button>
-  <div class="lb-unten"><button class="btn btn-glas" id="lbTeilen"><svg viewBox="0 0 24 24"><path d="M12 3v12M7 8l5-5 5 5M5 13v7h14v-7"/></svg>Teilen / Sichern</button></div>
+  <div class="lb-unten"><button class="btn btn-glas" id="lbLoeschen"><svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>Löschen</button><button class="btn btn-glas" id="lbTeilen"><svg viewBox="0 0 24 24"><path d="M12 3v12M7 8l5-5 5 5M5 13v7h14v-7"/></svg>Teilen / Sichern</button></div>
 </div>
 
 <!-- Dialog -->
