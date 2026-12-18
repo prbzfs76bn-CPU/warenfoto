@@ -273,6 +273,19 @@
   <!-- Einstellungen -->
   <section class="seite" id="s-einstellungen">
     <div class="karte">
+      <h3>Lieferanten <span class="marke">alle Geräte</span></h3>
+      <p class="leise klein">Merkmale wie Lieferantennummer oder Kürzel hinterlegen. Steht eins davon auf dem Zettel, wird der Lieferant automatisch eingetragen – bei PDF und bei Fotos.</p>
+      <div id="liefListe"></div>
+      <button class="btn btn-sekundaer" id="btnLiefNeu" style="width:100%;margin-top:8px">+ Lieferant hinzufügen</button>
+    </div>
+    <div class="karte nur-admin">
+      <h3>Zettel per E-Mail <span class="marke admin">alle Geräte</span></h3>
+      <p class="leise klein">Schein als Anhang (PDF oder Foto) an diese Adresse schicken – er erscheint dann in der Lieferantenprüfung unter „Zettel im Eingang“.</p>
+      <label>E-Mail-Adresse<input type="email" id="eiMail" autocomplete="off" inputmode="email" placeholder="z. B. name+zettel@gmail.com"></label>
+      <p class="leise klein" id="mailHinweis"></p>
+      <div class="zeile2"><button class="btn btn-primaer" id="btnMailSpeichern">Speichern</button><button class="btn btn-sekundaer" id="btnMailAbruf">Jetzt abrufen</button></div>
+    </div>
+    <div class="karte">
       <h3>Scanner <span class="marke">dieses Gerät</span></h3>
       <label class="schalter"><input type="checkbox" id="gScanner"><span></span>Handscanner verwenden (USB / Bluetooth)</label>
       <label class="schalter"><input type="checkbox" id="gAuto"><span></span>Automatische Wiederverbindung – Scanner nach dem Öffnen der App sofort wieder verwenden</label>

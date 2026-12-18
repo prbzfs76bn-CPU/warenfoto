@@ -243,7 +243,7 @@ body:not(.admin) .nur-admin{display:none}
 .dlg-karte h2{margin:0 0 6px;font-size:22px}
 .dlg-knoepfe{display:flex;flex-direction:column;gap:10px;margin-top:18px}
 .menue-eintrag{display:flex;align-items:center;gap:14px;width:100%;min-height:58px;padding:0 14px;border-radius:14px;background:var(--flaeche);font-weight:700;font-size:18px;margin-top:8px;text-align:left}
-#toast{position:fixed;left:50%;bottom:calc(var(--sab) + 24px);transform:translateX(-50%);z-index:70;background:#111;color:#fff;border:1px solid #ffffff22;padding:14px 20px;border-radius:14px;font-weight:700;box-shadow:0 10px 30px #0008;max-width:90vw;text-align:center}
+#toast{position:fixed;left:50%;bottom:calc(var(--sab) + 24px);transform:translateX(-50%);z-index:70;background:#111;color:#fff;border:1px solid #ffffff22;padding:14px 20px;border-radius:14px;font-weight:700;box-shadow:0 10px 30px #0008;max-width:90vw;text-align:center;pointer-events:none}
 #toast.fehler{background:#7a1414}
 body:not(.admin) .kachel[data-ziel=einstellungen]{grid-column:1/-1;min-height:110px}
 
@@ -422,3 +422,9 @@ body:not(.touch) #btnLpDatei{background:var(--akzent);color:#06231f}
 .za-seiten{flex:1;overflow:auto;padding:10px;display:flex;flex-direction:column;gap:10px;align-items:center;-webkit-overflow-scrolling:touch}
 .za-seiten img,.za-seiten canvas{max-width:100%;height:auto;background:#fff;border-radius:6px}
 .erg-gefunden{margin:6px 0 14px}
+
+.lief-zeile{display:flex;align-items:center;gap:8px;margin:8px 0}
+.lief-text{flex:1;text-align:left;background:var(--flaeche2);border-radius:14px;padding:12px 14px;min-width:0}
+.lief-text b{display:block;font-size:17px}.lief-text span{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.lief-text i{font-style:normal;font-size:13px;font-weight:700;background:var(--bg2);color:var(--akzent);padding:3px 9px;border-radius:999px}
+button.lz-hinweis{display:block;width:100%;text-align:left;font-size:15px}

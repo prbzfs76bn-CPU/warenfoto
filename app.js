@@ -1,7 +1,7 @@
 /* Warenfoto & Prüfung – App (Version 2) */
 (function () {
   'use strict';
-  var VERSION = '3.0.0';
+  var VERSION = '3.2.0';
   var API = (window.WF_CONFIG && window.WF_CONFIG.api) || '';
   var FORMATE = ['QRCode', 'MicroQRCode', 'Aztec', 'DataMatrix'];
 
@@ -227,8 +227,7 @@
     $('#kachelPruefText').textContent = A().mehrfachscan ? 'Mehrere Artikel nacheinander · Ware ↔ Zettel' : 'Ware ↔ Zettel vergleichen · fotografieren';
     if (aktuelleSeite === 'laden' || aktuelleSeite === 'login') startseite(); else startHinweise();
     warteschlange.anstossen();
-    eingangPruefen(false);
-    geoeffneteDateien();
+    lieferantenLaden().then(function () { eingangPruefen(false); geoeffneteDateien(); });
   }
 
   /* ================= Startseite ================= */
@@ -1177,12 +1176,13 @@
 
   function lpDialog(lp) {
     var neu = !lp; lp = lp || { lieferant: '', datum: heuteIso(), bezeichnung: 'Wareneingang', bemerkung: '', status: 'offen' };
-    var namen = {}; LP.liste.forEach(function (x) { namen[x.lieferant] = true; });
+    var namen = {}; (Z.lieferanten || []).forEach(function (x) { namen[x.name] = true; }); LP.liste.forEach(function (x) { if (!/^Zettel \d/.test(x.lieferant)) namen[x.lieferant] = true; });
     dialog('<h2>' + (neu ? 'Neue Lieferantenprüfung' : 'Lieferantenprüfung bearbeiten') + '</h2><form id="fLp">' +
       '<label>Lieferant<input name="lieferant" list="lpNamen" value="' + esc(lp.lieferant) + '" required autocomplete="off" placeholder="z. B. Blumen Müller"></label>' +
       '<datalist id="lpNamen">' + Object.keys(namen).map(function (n) { return '<option value="' + esc(n) + '">'; }).join('') + '</datalist>' +
       '<div class="zeile2 stapeln"><label>Datum<input name="datum" type="date" value="' + esc(lp.datum || heuteIso()) + '" required></label>' +
       '<label>Bezeichnung<input name="bezeichnung" value="' + esc(lp.bezeichnung) + '" placeholder="Wareneingang"></label></div>' +
+      '<label>Merkmal zum Wiedererkennen <span class="leise">(z. B. Lieferantennummer – optional)</span><input name="merkmal" autocomplete="off" placeholder="z. B. 70012"></label>' +
       '<label>Bemerkung<textarea name="bemerkung" rows="2" style="font-family:inherit;font-size:17px">' + esc(lp.bemerkung) + '</textarea></label>' +
       (neu ? '<p class="leise" style="font-size:14px">Angelegt von: ' + esc(Z.benutzer.name) + '</p>' : '<label>Status</label><div class="segment"><button type="button" data-s="offen">Offen</button><button type="button" data-s="abgeschlossen">Abgeschlossen</button></div>') +
       '<p class="fehlertext" id="lpFehler"></p><div class="dlg-knoepfe"><button class="btn btn-primaer btn-gross">' + (neu ? 'Anlegen' : 'Speichern') + '</button><button type="button" class="btn btn-sekundaer" id="lpAbbr">Abbrechen</button>' +
@@ -1204,7 +1204,13 @@
           e.preventDefault();
           var f = e.target, btn = $('button.btn-primaer', k); btn.disabled = true;
           api('lpSpeichern', { vorgang: neu ? '' : lp.vorgang, clientId: neu ? uuid() : '', lieferant: f.lieferant.value, datum: f.datum.value, bezeichnung: f.bezeichnung.value, bemerkung: f.bemerkung.value, status: status })
-            .then(function (d) { dialogZu(); toast(neu ? 'Angelegt: ' + d.lp.vorgang : 'Gespeichert.'); lpOeffnen(d.lp.vorgang, d); })
+            .then(function (d) {
+              dialogZu(); toast(neu ? 'Angelegt: ' + d.lp.vorgang : 'Gespeichert.');
+              if (aktuelleSeite === 'lpzettel') { LP.daten = d; lpZettelZeichnen(); } else lpOeffnen(d.lp.vorgang, d);
+              // Lieferant mit Merkmal hinterlegen → wird beim nächsten Zettel automatisch erkannt
+              if (f.merkmal.value.trim()) api('lieferantSpeichern', { name: f.lieferant.value, merkmale: f.merkmal.value, merge: true })
+                .then(function (l) { Z.lieferanten = l.lieferanten; lokal.set('lieferanten', l.lieferanten); toast('Lieferant mit Merkmal gemerkt.'); }).catch(function () {});
+            })
             .catch(function (err) { $('#lpFehler').textContent = err.code === 'NETZ' ? err.message + ' Zum Anlegen wird Internet benötigt.' : err.message; btn.disabled = false; });
         };
       });
@@ -1339,6 +1345,7 @@
     if (!Z.token || eingang.laeuft) return;
     api('eingangListe', {}, { stumm: true, timeout: 20000 }).then(function (d) {
       eingang.zahl = d.dateien.length; eingang.url = d.url;
+      if (d.mail && d.mail.fehler && !eingang.mailFehler) { eingang.mailFehler = true; toast('E-Mail-Abholung: ' + d.mail.fehler, true); }
       eingangAnzeigen();
       if (uebernehmen && d.dateien.length && aktuelleSeite === 'lpliste') eingangUebernehmen(d.dateien);
       if (aktuelleSeite === 'start') startHinweise();
@@ -1511,6 +1518,45 @@
     return ladeBild(datei).then(alleCodesAusBild).then(function (t) { return { texte: t, text: '', pdf: false }; });
   }
   var EIGENE_NAMEN = /aufderheide|adh24/i;
+  /* ---- Lieferanten mit Merkmalen (Einstellungen) ---- */
+  Z.lieferanten = lokal.get('lieferanten') || [];
+  function lieferantenLaden() {
+    return api('lieferantenListe', {}, { stumm: true }).then(function (d) { Z.lieferanten = d.lieferanten; lokal.set('lieferanten', d.lieferanten); return d.lieferanten; }).catch(function () { return Z.lieferanten; });
+  }
+  function normText(t) { return String(t || '').toUpperCase().replace(/Ä/g, 'AE').replace(/Ö/g, 'OE').replace(/Ü/g, 'UE').replace(/ß/g, 'SS'); }
+  /** Welcher hinterlegte Lieferant passt? Merkmale (Lieferantennummer, Kürzel …) und der Name werden im Text und in den Codes gesucht. */
+  function lieferantNachMerkmal(text, codes) {
+    var heu = normText((text || '') + '\n' + (codes || []).join('\n')), ohneLeer = heu.replace(/\s+/g, '');
+    var best = null;
+    (Z.lieferanten || []).forEach(function (l) {
+      [l.name].concat(l.merkmale || []).forEach(function (m) {
+        var n = normText(m).trim(); if (n.length < 2) return;
+        var re = new RegExp('(?:^|[^A-Z0-9])' + n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s*') + '(?![A-Z0-9])');
+        var treffer = re.test(heu) || (/^[0-9A-Z\-]{4,}$/.test(n) && /[0-9]/.test(n) && ohneLeer.indexOf(n) >= 0);
+        if (treffer && (!best || n.length > best.laenge)) best = { name: l.name, merkmal: m, laenge: n.length };
+      });
+    });
+    return best;
+  }
+  /** Texterkennung (OCR) für fotografierte Zettel – läuft im Gerät, wird nur bei Bedarf geladen */
+  var ocrBereit = null;
+  function ocrStarten() {
+    if (!ocrBereit) {
+      var basis = new URL('ocr/', location.href).href;
+      ocrBereit = new Promise(function (res, rej) { var sc = document.createElement('script'); sc.src = basis + 'tesseract.min.js'; sc.onload = res; sc.onerror = rej; document.head.appendChild(sc); })
+        .then(function () { return window.Tesseract.createWorker('deu', 1, { workerPath: basis + 'worker.min.js', corePath: basis + 'tesseract-core-simd-lstm.js', workerBlobURL: false, langPath: basis.replace(/\/$/, ''), gzip: true, cacheMethod: 'write' }); })
+        .catch(function (e) { ocrBereit = null; throw e; });
+    }
+    return ocrBereit;
+  }
+  function textAusFoto(datei) {
+    return Promise.all([ocrStarten(), ladeBild(datei)]).then(function (x) {
+      var w = x[1].width || x[1].naturalWidth, h = x[1].height || x[1].naturalHeight, f = Math.min(1, 2200 / Math.max(w, h));
+      var c = document.createElement('canvas'); c.width = Math.round(w * f); c.height = Math.round(h * f);
+      var ctx = c.getContext('2d'); ctx.filter = 'grayscale(1) contrast(1.4)'; ctx.drawImage(x[1], 0, 0, c.width, c.height);
+      return x[0].recognize(c).then(function (r) { return (r && r.data && r.data.text) || ''; });
+    });
+  }
   /** Lieferant aus dem Text des Zettels (PDF) – z. B. „Lieferant: VDH“ */
   function lieferantAusText(text) {
     var z = String(text || '').split('\n').map(function (x) { return x.trim(); }).filter(Boolean);
@@ -1554,18 +1600,30 @@
     if (!pdf && !/^image\//i.test(datei.type || 'image/')) { toast('Bitte ein Foto oder eine PDF-Datei nehmen.', true); return Promise.resolve(null); }
     if (!opt.still) zettelArbeit(pdf ? 'PDF wird gelesen …' : 'Zettel wird gelesen …');
     var gelesen;
-    return leseZettel(datei, function (nr, n) { if (!opt.still && n > 1) zettelArbeit('PDF wird gelesen … Seite ' + nr + ' von ' + n); }).then(function (r) {
+    var weiter = leseZettel(datei, function (nr, n) { if (!opt.still && n > 1) zettelArbeit('PDF wird gelesen … Seite ' + nr + ' von ' + n); }).then(function (r) {
       gelesen = r;
       if (!r.texte.length) throw ApiFehler(pdf ? 'In der PDF wurde kein Code gefunden.' : 'Auf dem Foto wurde kein Code gefunden. Bitte den ganzen Zettel scharf fotografieren.', 'KEINE_CODES');
       return api('lpSucheCodes', { codes: r.texte });
     }).then(function (such) {
       if (such.vorgang && such.treffer >= Math.ceil(gelesen.texte.length / 2)) return { vorgang: such.vorgang, schonDa: true };
-      var lieferant = lieferantAusText(gelesen.text), jetzt = new Date();
+      // Lieferant: 1. hinterlegte Merkmale in PDF-Text/Codes, 2. bei Fotos Texterkennung, 3. „Lieferant: …“ im PDF-Text
+      var treffer = lieferantNachMerkmal(gelesen.text, gelesen.texte);
+      var ocr = (!treffer && !pdf && Z.lieferanten && Z.lieferanten.length)
+        ? (opt.still ? Promise.resolve('') : (zettelArbeit('Lieferant wird gesucht …'), Promise.resolve())).then(function () { return textAusFoto(datei); }).catch(function () { return ''; })
+        : Promise.resolve('');
+      return ocr.then(function (ocrText) {
+        if (!treffer && ocrText) treffer = lieferantNachMerkmal(ocrText, []);
+        return neuAnlegen(such, treffer);
+      });
+    });
+    function neuAnlegen(such, treffer) {
+      var lieferant = treffer ? treffer.name : lieferantAusText(gelesen.text), jetzt = new Date();
       var name = lieferant || ('Zettel ' + jetzt.toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit' }) + '. ' + jetzt.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' }));
       return zettelFuerAblage(datei).then(function (z) {
-        return api('lpSpeichern', { clientId: uuid(), lieferant: name, datum: datumAusText(gelesen.text) || heuteIso(), bezeichnung: 'Wareneingang', bemerkung: '', quelle: opt.quelle || (pdf ? 'PDF' : 'Foto'), zettel: z }, { timeout: 120000 });
+        return api('lpSpeichern', { clientId: uuid(), lieferant: name, datum: datumAusText(gelesen.text) || heuteIso(), bezeichnung: 'Wareneingang', bemerkung: treffer ? 'Lieferant erkannt über „' + treffer.merkmal + '“' : '', quelle: opt.quelle || (pdf ? 'PDF' : 'Foto'), zettel: z }, { timeout: 120000 });
       }).then(function (d) { LP.liste.unshift(d.lp); return { vorgang: d.lp.vorgang, daten: d, erkannt: !!lieferant }; });
-    }).then(function (x) {
+    }
+    return weiter.then(function (x) {
       var format = (opt.quelle ? opt.quelle + ' · ' : '') + (pdf ? 'PDF' + (gelesen.seiten > 1 ? ' (' + gelesen.seiten + ' Seiten)' : '') : 'Foto');
       if (opt.still) {
         var codes = codesFuerServer(gelesen.texte);
@@ -1575,7 +1633,8 @@
         lpZettelOeffnen();
         if (x.schonDa) toast('Dieser Zettel ist schon da – vorhandene Prüfung geöffnet.');
         lpZettelCodes(gelesen.texte, format);
-        if (!x.schonDa && !x.erkannt) $('#lzLetzter').insertAdjacentHTML('beforeend', '<div class="lz-hinweis">Lieferant nicht erkannt – oben auf den Namen tippen, um ihn einzutragen.</div>');
+        if (!x.schonDa && !x.erkannt) $('#lzLetzter').insertAdjacentHTML('beforeend', '<button class="lz-hinweis" id="lzLiefSetzen">Lieferant nicht erkannt – hier antippen und eintragen. Mit Merkmal (z. B. Lieferantennummer) wird er nächstes Mal automatisch erkannt.</button>');
+        if ($('#lzLiefSetzen')) $('#lzLiefSetzen').onclick = function () { lpDialog(lpAnsicht().lp); };
         return x.vorgang;
       });
     }).catch(function (e) {
@@ -2039,12 +2098,14 @@
   function einstellungenOeffnen() {
     zeige('einstellungen');
     geraetZeichnen();
+    liefZeichnen(); lieferantenLaden().then(function () { if (aktuelleSeite === 'einstellungen') liefZeichnen(); });
     clearInterval(statusTimer);
     statusTimer = setInterval(function () { if (aktuelleSeite !== 'einstellungen') { clearInterval(statusTimer); return; } scannerStatus(); }, 2000);
     $('#zugangStatus').textContent = lokal.get('login') ? 'Gemerkt: Benutzername „' + lokal.get('login') + '“ · Anmeldung bleibt bestehen.' : 'Keine Zugangsdaten gespeichert – Anmeldung gilt nur bis zum Schließen der App.';
     $('#btnZugangLoeschen2').hidden = !lokal.get('login');
     if (Z.benutzer.rolle !== 'Administrator') return;
     var e = Z.einst || {}, a = A();
+    mailZeichnen();
     $$('[data-a]').forEach(function (c) { c.checked = !!a[c.dataset.a]; });
     $('#eiPraefix').value = e.praefix || '';
     $('#eiNullen').checked = e.nullenEntfernen !== false;
@@ -2060,6 +2121,62 @@
         '<a href="' + esc(d.tabelleUrl) + '" target="_blank" rel="noopener">Google-Tabelle öffnen</a><a href="' + esc(d.ordnerUrl) + '" target="_blank" rel="noopener">Foto-Ordner öffnen</a>';
     }).catch(function (err) { $('#uebersicht').textContent = err.message; });
   }
+  /* --- Lieferanten mit Merkmalen --- */
+  function liefZeichnen() {
+    var l = Z.lieferanten || [];
+    $('#liefListe').innerHTML = l.length ? l.map(function (x, i) {
+      return '<div class="lief-zeile"><button class="lief-text" data-i="' + i + '"><b>' + esc(x.name) + '</b><span>' + (x.merkmale.length ? x.merkmale.map(function (m) { return '<i>' + esc(m) + '</i>'; }).join('') : '<small class="leise">keine Merkmale</small>') + '</span></button>' +
+        '<button class="mini-weg" data-weg="' + i + '" aria-label="Löschen">' + ICON.muell + '</button></div>';
+    }).join('') : '<p class="leise klein">Noch keine Lieferanten hinterlegt.</p>';
+    $$('#liefListe .lief-text').forEach(function (b) { b.onclick = function () { liefDialog(l[+b.dataset.i]); }; });
+    $$('#liefListe [data-weg]').forEach(function (b) {
+      b.onclick = function () {
+        var x = l[+b.dataset.weg];
+        frage('Lieferant löschen?', x.name + ' wird mit seinen Merkmalen gelöscht. Vorhandene Prüfungen bleiben.', 'Löschen').then(function (j) {
+          if (j) api('lieferantLoeschen', { id: x.id }).then(function (d) { Z.lieferanten = d.lieferanten; lokal.set('lieferanten', d.lieferanten); liefZeichnen(); }).catch(function (e) { toast(e.message, true); });
+        });
+      };
+    });
+  }
+  function liefDialog(x) {
+    var neu = !x; x = x || { name: '', merkmale: [] };
+    dialog('<h2>' + (neu ? 'Lieferant hinzufügen' : 'Lieferant bearbeiten') + '</h2><form id="fLief">' +
+      '<label>Name<input name="name" value="' + esc(x.name) + '" required autocomplete="off" placeholder="z. B. VDH Blumen GmbH"></label>' +
+      '<label>Merkmale <span class="leise">(mit Komma trennen)</span><input name="merkmale" value="' + esc(x.merkmale.join(', ')) + '" autocomplete="off" placeholder="z. B. 70012, VDH, DE123456789"></label>' +
+      '<p class="leise klein">Lieferantennummer, Kürzel, USt-ID oder ein Wort, das nur auf den Zetteln dieses Lieferanten steht. Wird eins davon auf dem Zettel gefunden, wird der Lieferant automatisch eingetragen.</p>' +
+      '<p class="fehlertext" id="liefFehler"></p><div class="dlg-knoepfe"><button class="btn btn-primaer btn-gross">Speichern</button><button type="button" class="btn btn-sekundaer" id="liefAbbr">Abbrechen</button></div></form>',
+      function (k) {
+        if (neu) setTimeout(function () { $('[name=name]', k).focus(); }, 60);
+        $('#liefAbbr', k).onclick = dialogZu;
+        $('#fLief', k).onsubmit = function (e) {
+          e.preventDefault();
+          api('lieferantSpeichern', { id: x.id || '', name: e.target.name.value, merkmale: e.target.merkmale.value })
+            .then(function (d) { Z.lieferanten = d.lieferanten; lokal.set('lieferanten', d.lieferanten); dialogZu(); liefZeichnen(); toast('Gespeichert.'); })
+            .catch(function (err) { $('#liefFehler').textContent = err.message; });
+        };
+      });
+  }
+  $('#btnLiefNeu').addEventListener('click', function () { liefDialog(null); });
+
+  /* ---------- Zettel per E-Mail ---------- */
+  function mailZeichnen() {
+    var e = Z.einst || {}, k = e.mailKonto || '';
+    $('#eiMail').value = e.mailAdresse || '';
+    $('#mailHinweis').innerHTML = k ? 'Die Adresse muss bei <b>' + esc(k) + '</b> ankommen (z. B. <b>' + esc(k.replace('@', '+zettel@')) + '</b>) – oder von einem anderen Postfach dorthin weitergeleitet werden. Mails werden nicht gelöscht, nur mit „Warenfoto-Eingang“ markiert.' : '';
+  }
+  $('#btnMailSpeichern').addEventListener('click', function () {
+    var b = this; b.disabled = true;
+    api('einstellungenSpeichern', { einstellungen: { mailAdresse: $('#eiMail').value } })
+      .then(function (d) { Z.einst = d; lokal.set('einst', d); mailZeichnen(); toast(d.mailAdresse ? 'Gespeichert – Mails an ' + d.mailAdresse + ' werden abgeholt.' : 'E-Mail-Abholung ausgeschaltet.'); })
+      .catch(function (e) { toast(e.message, true); }).then(function () { b.disabled = false; });
+  });
+  $('#btnMailAbruf').addEventListener('click', function () {
+    var b = this; b.disabled = true;
+    api('mailAbrufen', {}, { timeout: 60000 })
+      .then(function (d) { toast(d.aus ? 'Erst eine Adresse eintragen und speichern.' : d.neu ? mehrzahl(d.neu, 'Zettel', 'Zettel') + ' aus E-Mails im Eingang.' : 'Keine neuen Mails mit Zettel.', !!d.aus); if (d.neu) eingangPruefen(false); })
+      .catch(function (e) { toast(e.message, true); }).then(function () { b.disabled = false; });
+  });
+
   /* --- Scanner (dieses Gerät) --- */
   function geraetZeichnen() {
     var g = G();
