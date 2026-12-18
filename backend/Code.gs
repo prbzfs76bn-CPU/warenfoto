@@ -11,7 +11,7 @@
  * Alles wird beim ersten Aufruf automatisch eingerichtet.
  */
 
-var VERSION = '2.1.0';
+var VERSION = '2.2.0';
 var SCHEMA = '2';
 var TOKEN_TAGE = 30;            // so lange bleibt man angemeldet
 var TOKEN_TAGE_MERKEN = 180;    // mit „Zugangsdaten merken“
@@ -788,16 +788,20 @@ function lpWare_(u, req) {
 
 /** Lieferantenprüfung komplett löschen (Scanliste wird mit gelöscht; Fotos bleiben bei ihren Partien). */
 function lpLoeschen_(u, req) {
-  var vorgang = String(req.vorgang || ''), lsh = blatt_('lp');
+  // eine (vorgang) oder mehrere (vorgaenge) Lieferantenprüfungen auf einmal
+  var liste = Array.isArray(req.vorgaenge) ? req.vorgaenge.map(String) : [String(req.vorgang || '')];
+  var lsh = blatt_('lp'), sh = blatt_('pos');
   var lock = LockService.getScriptLock(); lock.waitLock(30000);
   try {
-    var z = findeZeile_(lsh, L.vorgang, vorgang);
-    if (!z) throw fehler_('Lieferantenprüfung nicht gefunden.', 'EINGABE');
-    var sh = blatt_('pos');
-    findeZeilen_(sh, Q.vorgang, vorgang).sort(function (a, b) { return b - a; }).forEach(function (zz) { sh.deleteRow(zz); });
-    lsh.deleteRow(z);
+    var weg = {}; liste.forEach(function (v) { if (v) weg[v] = true; });
+    if (!Array.isArray(req.vorgaenge) && !findeZeile_(lsh, L.vorgang, liste[0])) throw fehler_('Lieferantenprüfung nicht gefunden.', 'EINGABE');
+    // von unten nach oben löschen, damit sich die Zeilennummern nicht verschieben
+    var pd = zeilenAlle_('pos');
+    for (var i = pd.length - 1; i >= 0; i--) if (weg[String(pd[i][Q.vorgang - 1])]) sh.deleteRow(i + 2);
+    var ld = zeilenAlle_('lp'), n = 0;
+    for (var j = ld.length - 1; j >= 0; j--) if (weg[String(ld[j][L.vorgang - 1])]) { lsh.deleteRow(j + 2); n++; }
     SpreadsheetApp.flush();
-    protokoll_(u.login, 'Lieferantenprüfung gelöscht', vorgang);
+    protokoll_(u.login, n === 1 ? 'Lieferantenprüfung gelöscht' : n + ' Lieferantenprüfungen gelöscht', Object.keys(weg).join(', ').slice(0, 900));
   } finally { lock.releaseLock(); }
   return lpListe_();
 }
