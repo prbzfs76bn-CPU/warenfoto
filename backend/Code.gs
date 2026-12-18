@@ -11,7 +11,7 @@
  * Alles wird beim ersten Aufruf automatisch eingerichtet.
  */
 
-var VERSION = '2.0.0';
+var VERSION = '2.1.0';
 var SCHEMA = '2';
 var TOKEN_TAGE = 30;            // so lange bleibt man angemeldet
 var TOKEN_TAGE_MERKEN = 180;    // mit „Zugangsdaten merken“
@@ -109,6 +109,10 @@ function verarbeite_(req) {
     case 'lpZettel':          return lpZettel_(u, req);
     case 'lpPositionLoeschen':return lpPositionLoeschen_(u, req);
     case 'lpWare':            return lpWare_(u, req);
+    case 'lpLoeschen':        return lpLoeschen_(u, req);
+    case 'lpListeLeeren':     return lpListeLeeren_(u, req);
+    case 'pruefungLoeschen':  return pruefungLoeschen_(u, req);
+    case 'fotoLoeschen':      return fotoLoeschen_(u, req);
   }
   // ---- nur Administrator ----
   if (u.rolle !== 'Administrator') throw fehler_('Keine Berechtigung.', 'RECHTE');
@@ -690,7 +694,7 @@ function lpLaden_(vorgang) {
   var pr = blatt_('pruefungen'), abw = [];
   findeZeilen_(pr, R.vorgang, vorgang).forEach(function (zz) {
     var r = pr.getRange(zz, 1, 1, BLATT.pruefungen.kopf.length).getValues()[0];
-    if (r[R.ergebnis - 1] === 'NICHT_IN_LISTE') abw.push({ partie: String(r[R.paWare - 1]), code: String(r[R.codeWare - 1]), zeit: datumIso_(r[R.zeit - 1]), benutzer: String(r[R.benutzer - 1]) });
+    if (r[R.ergebnis - 1] === 'NICHT_IN_LISTE') abw.push({ id: String(r[R.id - 1]), partie: String(r[R.paWare - 1]), code: String(r[R.codeWare - 1]), zeit: datumIso_(r[R.zeit - 1]), benutzer: String(r[R.benutzer - 1]) });
   });
   return { lp: lp, positionen: pos, abweichungen: abw, zaehler: zaehler_(pos), stand: Date.now() };
 }
@@ -705,15 +709,19 @@ function lpZettel_(u, req) {
   var lock = LockService.getScriptLock();
   lock.waitLock(30000);
   try {
-    var alle = zeilenAlle_('pos'), lfd = 0, vorhanden = {}, cids = {};
+    var alle = zeilenAlle_('pos'), lfd = 0, vorhanden = {}, cids = {}, codesDa = {}, uebersprungen = 0;
     alle.forEach(function (r) {
       if (String(r[Q.vorgang - 1]) !== vorgang) return;
       lfd = Math.max(lfd, Number(r[Q.lfd - 1]) || 0);
       cids[String(r[Q.client - 1])] = true;
-      if (!istGeloescht_(r)) vorhanden[String(r[Q.partie - 1])] = true;
+      if (!istGeloescht_(r)) { vorhanden[String(r[Q.partie - 1])] = true; codesDa[String(r[Q.code - 1])] = true; }
     });
     var neu = [], jetzt = new Date();
     codes.forEach(function (c) {
+      var codeText = String(c.code || '').slice(0, 2000);
+      if (cids[String(c.clientId || '').slice(0, 50) + '#0']) return;            // Wiederholung derselben Sendung
+      if (codeText && codesDa[codeText]) { uebersprungen++; return; }              // jeder Code nur einmal
+      codesDa[codeText] = true;
       var partien = (Array.isArray(c.partien) ? c.partien : [c.partie]).filter(function (x) { return x; });
       partien.forEach(function (pa, i) {
         var partie = normPartie_(pa), cid = String(c.clientId || Utilities.getUuid()).slice(0, 50) + '#' + i;
@@ -730,14 +738,14 @@ function lpZettel_(u, req) {
       SpreadsheetApp.flush();
     }
   } finally { lock.releaseLock(); }
-  return lpLaden_(vorgang);
+  var d = lpLaden_(vorgang); d.uebersprungen = uebersprungen;
+  return d;
 }
 
 function lpPositionLoeschen_(u, req) {
   var sh = blatt_('pos'), z = findeZeile_(sh, Q.id, String(req.id || ''));
   if (!z) throw fehler_('Eintrag nicht gefunden.', 'EINGABE');
   var r = sh.getRange(z, 1, 1, BLATT.pos.kopf.length).getValues()[0];
-  if (r[Q.geprueft - 1]) throw fehler_('Diese Partie wurde schon geprüft und kann nicht mehr entfernt werden.', 'EINGABE');
   sh.getRange(z, Q.geloescht).setValue(new Date());
   protokoll_(u.login, 'Scanliste: Eintrag entfernt', r[Q.vorgang - 1] + ' ' + r[Q.partie - 1]);
   return lpLaden_(String(r[Q.vorgang - 1]));
@@ -776,6 +784,75 @@ function lpWare_(u, req) {
   var d = lpLaden_(vorgang);
   d.ergebnis = ergebnis; d.partie = partie;
   return d;
+}
+
+/** Lieferantenprüfung komplett löschen (Scanliste wird mit gelöscht; Fotos bleiben bei ihren Partien). */
+function lpLoeschen_(u, req) {
+  var vorgang = String(req.vorgang || ''), lsh = blatt_('lp');
+  var lock = LockService.getScriptLock(); lock.waitLock(30000);
+  try {
+    var z = findeZeile_(lsh, L.vorgang, vorgang);
+    if (!z) throw fehler_('Lieferantenprüfung nicht gefunden.', 'EINGABE');
+    var sh = blatt_('pos');
+    findeZeilen_(sh, Q.vorgang, vorgang).sort(function (a, b) { return b - a; }).forEach(function (zz) { sh.deleteRow(zz); });
+    lsh.deleteRow(z);
+    SpreadsheetApp.flush();
+    protokoll_(u.login, 'Lieferantenprüfung gelöscht', vorgang);
+  } finally { lock.releaseLock(); }
+  return lpListe_();
+}
+/** Alle Einträge der Scanliste entfernen */
+function lpListeLeeren_(u, req) {
+  var vorgang = String(req.vorgang || ''), sh = blatt_('pos'), jetzt = new Date();
+  var lock = LockService.getScriptLock(); lock.waitLock(30000);
+  try {
+    findeZeilen_(sh, Q.vorgang, vorgang).forEach(function (zz) { if (!sh.getRange(zz, Q.geloescht).getValue()) sh.getRange(zz, Q.geloescht).setValue(jetzt); });
+    SpreadsheetApp.flush();
+    protokoll_(u.login, 'Scanliste geleert', vorgang);
+  } finally { lock.releaseLock(); }
+  return lpLaden_(vorgang);
+}
+/** Einzelnen Prüfeintrag löschen (z. B. falschen Scan). War es ein „OK“, ist die Partie danach wieder offen. */
+function pruefungLoeschen_(u, req) {
+  var id = String(req.id || ''), pr = blatt_('pruefungen');
+  var lock = LockService.getScriptLock(); lock.waitLock(30000);
+  var vorgang = '';
+  try {
+    var z = findeZeile_(pr, R.id, id);
+    if (!z) throw fehler_('Eintrag nicht gefunden.', 'EINGABE');
+    var r = pr.getRange(z, 1, 1, BLATT.pruefungen.kopf.length).getValues()[0];
+    vorgang = String(r[R.vorgang - 1] || '');
+    if (vorgang && r[R.ergebnis - 1] === 'OK') {
+      var sh = blatt_('pos');
+      findeZeilen_(sh, Q.vorgang, vorgang).forEach(function (zz) {
+        var p = sh.getRange(zz, 1, 1, BLATT.pos.kopf.length).getValues()[0];
+        if (String(p[Q.partie - 1]) === String(r[R.paWare - 1]) && p[Q.geprueft - 1]) sh.getRange(zz, Q.geprueft, 1, 3).setValues([['', '', '']]);
+      });
+    }
+    pr.deleteRow(z);
+    SpreadsheetApp.flush();
+    protokoll_(u.login, 'Prüfeintrag gelöscht', id + ' ' + r[R.paWare - 1]);
+  } finally { lock.releaseLock(); }
+  return vorgang ? lpLaden_(vorgang) : { ok: true };
+}
+/** Foto löschen: Datei kommt in den Papierkorb von Google Drive (30 Tage wiederherstellbar).
+    Die Nummer wird nicht neu vergeben – spätere Fotos zählen weiter, nichts wird überschrieben. */
+function fotoLoeschen_(u, req) {
+  var fs = blatt_('fotos');
+  var lock = LockService.getScriptLock(); lock.waitLock(30000);
+  try {
+    var z = findeZeile_(fs, F.id, String(req.id || ''));
+    if (!z && req.clientId) z = findeZeile_(fs, F.client, String(req.clientId));
+    if (!z) throw fehler_('Foto nicht gefunden.', 'EINGABE');
+    var r = fs.getRange(z, 1, 1, BLATT.fotos.kopf.length).getValues()[0];
+    [r[F.datei_id - 1], r[F.vorschau_id - 1]].forEach(function (id) { if (id) try { DriveApp.getFileById(String(id)).setTrashed(true); } catch (x) {} });
+    fs.deleteRow(z);
+    var ps = blatt_('partien'), pz = findeZeile_(ps, P.partie, String(r[F.partie - 1]));
+    if (pz) ps.getRange(pz, P.fotos).setValue(Math.max(0, (Number(ps.getRange(pz, P.fotos).getValue()) || 0) - 1));
+    SpreadsheetApp.flush();
+    protokoll_(u.login, 'Foto gelöscht', r[F.datei - 1]);
+    return { geloescht: String(r[F.datei - 1]), partie: String(r[F.partie - 1]) };
+  } finally { lock.releaseLock(); }
 }
 
 function vorgaengeZuPartie_(partie) {
