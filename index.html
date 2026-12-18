@@ -1,0 +1,216 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<title>Warenfoto &amp; Prüfung</title>
+<meta name="robots" content="noindex, nofollow">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Warenfoto">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#1f2326">
+<link rel="icon" type="image/png" href="favicon.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="manifest" href="manifest.json">
+<link rel="stylesheet" href="app.css?v=1">
+</head>
+<body>
+<div id="app">
+
+  <!-- Kopfzeile -->
+  <header id="kopf" class="ausgeblendet">
+    <button class="kopf-zurueck" id="btnZurueck" aria-label="Zurück">
+      <svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg>
+    </button>
+    <div class="kopf-titel" id="kopfTitel">Warenfoto &amp; Prüfung</div>
+    <button class="kopf-sync" id="syncChip" title="Upload-Status"></button>
+  </header>
+
+  <!-- Laden -->
+  <section class="seite aktiv" id="s-laden">
+    <div class="mitte"><div class="logo-gross">WF</div><div class="spinner"></div><p class="leise" id="ladeText">Wird geladen …</p></div>
+  </section>
+
+  <!-- Anmeldung -->
+  <section class="seite" id="s-login">
+    <div class="formular-karte">
+      <div class="logo-gross">WF</div>
+      <h1>Warenfoto &amp; Prüfung</h1>
+      <p class="leise" id="loginHinweis">Bitte anmelden</p>
+      <form id="formLogin" autocomplete="on">
+        <label>Benutzername<input name="benutzername" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" required></label>
+        <label>Passwort<input name="passwort" type="password" autocomplete="current-password" required></label>
+        <div class="feld-name" id="setupName" hidden><label>Dein Name<input name="name" autocomplete="name"></label></div>
+        <button class="btn btn-primaer btn-gross" type="submit" id="btnLogin">Anmelden</button>
+        <p class="fehlertext" id="loginFehler"></p>
+      </form>
+    </div>
+  </section>
+
+  <!-- Start -->
+  <section class="seite" id="s-start">
+    <div class="start-kopf">
+      <div>
+        <div class="start-titel">Warenfoto &amp; Prüfung</div>
+        <div class="leise" id="startBenutzer"></div>
+      </div>
+      <button class="rund" id="btnMenue" aria-label="Menü"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c1-4 4.5-6 8-6s7 2 8 6"/></svg></button>
+    </div>
+    <div class="kacheln">
+      <button class="kachel kachel-haupt" data-ziel="pruefung">
+        <svg viewBox="0 0 24 24"><path d="M3 7V4h3M18 4h3v3M21 17v3h-3M6 20H3v-3"/><path d="M7 8h2v2H7zM11 8h2M15 8h2v2M7 12h4M13 12v4M7 16h2M15 14h2v2"/></svg>
+        <span class="kachel-text"><b>Warenprüfung starten</b><small>2 Codes scannen · vergleichen · fotografieren</small></span>
+      </button>
+      <button class="kachel" data-ziel="suche">
+        <svg viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21"/></svg>
+        <span class="kachel-text"><b>Partie suchen</b><small>Fotos ansehen</small></span>
+      </button>
+      <button class="kachel nur-admin" data-ziel="benutzer">
+        <svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.6 3.4-5.5 6.5-5.5s5.7 1.9 6.5 5.5"/><circle cx="17.5" cy="9" r="2.5"/><path d="M17 14c2.5 0 4 1.6 4.5 4.5"/></svg>
+        <span class="kachel-text"><b>Benutzerverwaltung</b><small>Nur Administrator</small></span>
+      </button>
+      <button class="kachel nur-admin" data-ziel="einstellungen">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/></svg>
+        <span class="kachel-text"><b>Einstellungen</b><small>Nur Administrator</small></span>
+      </button>
+    </div>
+    <div class="start-fuss" id="startFuss"></div>
+  </section>
+
+  <!-- Kamera (Scan + Foto) -->
+  <section class="seite seite-kamera" id="s-kamera">
+    <video id="video" playsinline muted autoplay></video>
+    <div class="kam-oben">
+      <button class="rund rund-dunkel" id="kamZu" aria-label="Schließen"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+      <div class="kam-titel"><div id="kamSchritt"></div><div id="kamText"></div><div class="scan-erste" id="scanErste" hidden></div></div>
+      <div class="kam-werkzeug">
+        <button class="rund rund-dunkel" id="kamLicht" hidden aria-label="Licht"><svg viewBox="0 0 24 24"><path d="M9 2h6l-1 7h4l-8 13 2-9H8z"/></svg></button>
+        <button class="rund rund-dunkel" id="kamZoom" hidden aria-label="Zoom">2×</button>
+      </div>
+    </div>
+    <div class="scan-rahmen" id="scanRahmen"><i></i><i></i><i></i><i></i><div class="scan-linie"></div></div>
+    <div class="kam-meldung" id="kamMeldung" hidden></div>
+    <div class="kam-unten" id="kamUntenScan">
+      <button class="btn btn-glas" id="btnStandbild"><svg viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="14" rx="2"/><circle cx="12" cy="13" r="4"/><path d="M8 6l2-3h4l2 3"/></svg>Code abfotografieren</button>
+      <button class="btn btn-glas" id="btnManuell"><svg viewBox="0 0 24 24"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/></svg>Eintippen</button>
+    </div>
+    <div class="kam-unten kam-unten-foto" id="kamUntenFoto" hidden>
+      <button class="btn btn-glas btn-klein" id="btnSystemKamera"><svg viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="14" rx="2"/><circle cx="12" cy="13" r="4"/></svg>Handy-Kamera</button>
+      <button class="ausloeser" id="btnAusloeser" aria-label="Foto aufnehmen"><span></span></button>
+      <div class="foto-zaehler" id="fotoZaehler"></div>
+    </div>
+    <div class="blitz" id="blitz"></div>
+    <input type="file" accept="image/*" capture="environment" id="dateiStandbild" hidden>
+    <input type="file" accept="image/*" capture="environment" id="dateiSystemFoto" hidden>
+  </section>
+
+  <!-- Ergebnis Grün / Rot -->
+  <section class="seite seite-ergebnis" id="s-ergebnis">
+    <div class="erg-inhalt">
+      <div class="erg-symbol" id="ergSymbol"></div>
+      <div class="erg-titel" id="ergTitel"></div>
+      <div class="erg-partie" id="ergPartie"></div>
+      <div class="erg-vergleich" id="ergVergleich"></div>
+      <div class="erg-info" id="ergInfo"></div>
+    </div>
+    <div class="erg-knoepfe" id="ergKnoepfe"></div>
+    <div class="erg-fortschritt" id="ergFortschritt"><i></i></div>
+  </section>
+
+  <!-- Frage: weiteres Foto? -->
+  <section class="seite seite-frage" id="s-frage">
+    <div class="frage-bild"><img id="frageBild" alt="Aufnahme"></div>
+    <div class="frage-name" id="frageName"></div>
+    <div class="frage-text">Möchtest du ein weiteres Foto aufnehmen?</div>
+    <div class="frage-knoepfe">
+      <button class="btn btn-ja" id="btnJa">JA</button>
+      <button class="btn btn-nein" id="btnNein">NEIN</button>
+    </div>
+    <button class="btn btn-link" id="btnVerwerfen">Foto unscharf? Verwerfen und neu aufnehmen</button>
+  </section>
+
+  <!-- Abschluss -->
+  <section class="seite" id="s-fertig">
+    <div class="fertig-kopf">
+      <div class="fertig-haken"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></div>
+      <h2 id="fertigTitel"></h2>
+      <p class="leise" id="fertigInfo"></p>
+    </div>
+    <ul class="fertig-liste" id="fertigListe"></ul>
+    <div class="unten-knoepfe">
+      <button class="btn btn-primaer btn-gross" id="btnNaechste">
+        <svg viewBox="0 0 24 24"><path d="M3 7V4h3M18 4h3v3M21 17v3h-3M6 20H3v-3"/><path d="M8 12h8M13 9l3 3-3 3"/></svg>Nächste Partie prüfen</button>
+      <button class="btn btn-sekundaer" id="btnZurStart">Zur Startseite</button>
+    </div>
+  </section>
+
+  <!-- Suche -->
+  <section class="seite" id="s-suche">
+    <form class="such-zeile" id="formSuche">
+      <input id="suchFeld" placeholder="Partienummer, z. B. PA33" autocapitalize="characters" autocorrect="off" spellcheck="false" inputmode="text" enterkeyhint="search">
+      <button class="btn btn-primaer" type="submit" aria-label="Suchen"><svg viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21"/></svg></button>
+      <button class="btn btn-sekundaer" type="button" id="btnSucheScan" aria-label="Scannen"><svg viewBox="0 0 24 24"><path d="M3 7V4h3M18 4h3v3M21 17v3h-3M6 20H3v-3M7 12h10"/></svg></button>
+    </form>
+    <div id="suchErgebnis"></div>
+  </section>
+
+  <!-- Benutzer -->
+  <section class="seite" id="s-benutzer">
+    <button class="btn btn-primaer btn-gross" id="btnNeuerBenutzer"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Neuen Benutzer anlegen</button>
+    <div id="benutzerListe" class="liste"></div>
+  </section>
+
+  <!-- Einstellungen -->
+  <section class="seite" id="s-einstellungen">
+    <div class="karte" id="uebersichtKarte"><h3>Übersicht</h3><div id="uebersicht" class="zahlen"></div></div>
+    <div class="karte">
+      <h3>Partienummer-Erkennung</h3>
+      <p class="leise">Die Regeln werden der Reihe nach geprüft. Die Klammer <code>( … )</code> im Muster markiert die Nummer.</p>
+      <div class="zeile2">
+        <label>Präfix<input id="eiPraefix" maxlength="6" autocapitalize="characters"></label>
+        <label class="schalter"><input type="checkbox" id="eiNullen"><span></span>Führende Nullen entfernen</label>
+      </div>
+      <div id="regelListe"></div>
+      <button class="btn btn-sekundaer" id="btnRegelNeu">+ Regel hinzufügen</button>
+      <div class="test-box">
+        <b>Code testen</b>
+        <p class="leise">Code scannen oder Inhalt einfügen – du siehst sofort, was die App erkennt.</p>
+        <textarea id="testInhalt" rows="3" placeholder="Code-Inhalt …"></textarea>
+        <div class="zeile2"><button class="btn btn-sekundaer" id="btnTestScan">Code scannen</button><button class="btn btn-sekundaer" id="btnTestKopieren">Inhalt kopieren</button></div>
+        <div id="testErgebnis" class="test-ergebnis"></div>
+      </div>
+    </div>
+    <div class="karte">
+      <h3>Fotos</h3>
+      <div class="zeile2 stapeln">
+        <label>Größe (längste Seite)
+          <select id="eiPixel"><option value="1600">1600 px (klein)</option><option value="2000">2000 px (empfohlen)</option><option value="2600">2600 px</option><option value="3200">3200 px (groß)</option><option value="4000">4000 px (maximal)</option></select></label>
+        <label>Qualität
+          <select id="eiQualitaet"><option value="0.75">Normal</option><option value="0.85">Hoch (empfohlen)</option><option value="0.92">Sehr hoch</option></select></label>
+      </div>
+    </div>
+    <div class="unten-knoepfe"><button class="btn btn-primaer btn-gross" id="btnEinstSpeichern">Einstellungen speichern</button></div>
+  </section>
+
+</div>
+
+<!-- Großansicht -->
+<div id="lightbox" hidden>
+  <div class="lb-oben"><div id="lbInfo"></div><button class="rund rund-dunkel" id="lbZu" aria-label="Schließen"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+  <div class="lb-bild"><img id="lbBild" alt=""><div class="spinner" id="lbLaden"></div></div>
+  <button class="lb-pfeil lb-links" id="lbZurueck" aria-label="Vorheriges"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
+  <button class="lb-pfeil lb-rechts" id="lbWeiter" aria-label="Nächstes"><svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></button>
+  <div class="lb-unten"><button class="btn btn-glas" id="lbTeilen"><svg viewBox="0 0 24 24"><path d="M12 3v12M7 8l5-5 5 5M5 13v7h14v-7"/></svg>Teilen / Sichern</button></div>
+</div>
+
+<!-- Dialog -->
+<div id="dialog" hidden><div class="dlg-karte" id="dlgKarte"></div></div>
+<div id="toast" hidden></div>
+
+<script src="config.js?v=1"></script>
+<script src="pa.js?v=1"></script>
+<script src="zxing-reader.js?v=3.1.9"></script>
+<script src="app.js?v=1"></script>
+</body>
+</html>
