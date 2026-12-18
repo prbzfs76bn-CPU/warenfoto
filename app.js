@@ -1385,9 +1385,9 @@
   setInterval(function () { if (!document.hidden && (aktuelleSeite === 'lpliste' || aktuelleSeite === 'start')) eingangPruefen(aktuelleSeite === 'lpliste'); }, 60000);
 
   /* ---------- Zettel ansehen (Foto oder PDF) ---------- */
-  var zaLauf = 0;
+  var zaLauf = 0, zaAktuell = null;
   function zettelAnsehen(z, lp) {
-    var lauf = ++zaLauf;
+    var lauf = ++zaLauf; zaAktuell = { z: z, lp: lp };
     $('#zettelAnsicht').hidden = false; verlaufPush();
     $('#zaInfo').textContent = (lp.lieferant || '') + ' · ' + tagDe(lp.datum);
     $('#zaSeiten').innerHTML = '<div class="spinner" style="margin:40px auto"></div>';
@@ -1419,6 +1419,17 @@
     zettelAnsichtZu();
     if (verlaufTief > 0) { popIgnorieren++; verlaufTief--; history.back(); }
   }
+  $('#zaWeg').addEventListener('click', function () {
+    var a = zaAktuell; if (!a) return;
+    frage('Zettel löschen?', 'Der Zettel wird aus dieser Lieferantenprüfung gelöscht. Die gescannten Codes und Fotos bleiben.', 'Löschen').then(function (ja) {
+      if (!ja) return;
+      api('lpZettelLoeschen', { vorgang: a.lp.vorgang, id: a.z.id }).then(function (d) {
+        zettelSchliessen();
+        if (LP.vorgang === a.lp.vorgang) lpDatenSetzen(d);
+        toast('Zettel gelöscht.');
+      }).catch(function (e) { toast(e.message, true); });
+    });
+  });
   ['#zaZu', '#zaZu2'].forEach(function (id) { $(id).addEventListener('click', zettelSchliessen); $(id).addEventListener('touchend', zettelSchliessen); });
 
   /* ---------- Fotos einer Lieferantenprüfung ---------- */

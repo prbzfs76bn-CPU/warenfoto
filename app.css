@@ -419,7 +419,8 @@ body:not(.touch) #btnLpDatei{background:var(--akzent);color:#06231f}
 .arbeit-karte .spinner{width:56px;height:56px}
 #zettelAnsicht{position:fixed;inset:0;z-index:55;background:#000;display:flex;flex-direction:column}
 #zaInfo{flex:1;color:#ddd;font-weight:700}
-.za-zu{flex:none;position:relative;z-index:2;margin:8px 16px calc(var(--sab) + 12px)}
+.za-knoepfe{flex:none;position:relative;z-index:2;display:flex;gap:10px;margin:8px 16px calc(var(--sab) + 12px)}
+.za-knoepfe .btn{flex:1}
 #zaZu{background:#ffffff33;color:#fff}
 .za-seiten{flex:1;min-height:0;overflow:auto;padding:10px;display:flex;flex-direction:column;gap:10px;align-items:center;-webkit-overflow-scrolling:touch}
 .za-seiten img,.za-seiten canvas{max-width:100%;height:auto;background:#fff;border-radius:6px}
@@ -430,3 +431,4 @@ body:not(.touch) #btnLpDatei{background:var(--akzent);color:#06231f}
 .lief-text b{display:block;font-size:17px}.lief-text span{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
 .lief-text i{font-style:normal;font-size:13px;font-weight:700;background:var(--bg2);color:var(--akzent);padding:3px 9px;border-radius:999px}
 button.lz-hinweis{display:block;width:100%;text-align:left;font-size:15px}
+.za-knoepfe .btn-gefahr{background:#b81f1f;color:#fff}
