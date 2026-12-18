@@ -1409,6 +1409,7 @@
   }
   function zettelAnsichtZu() { $('#zettelAnsicht').hidden = true; $('#zaSeiten').innerHTML = ''; }
   $('#zaZu').addEventListener('click', function () { zurueck(false); });
+  $('#zaZu2').addEventListener('click', function () { zurueck(false); });
 
   /* ---------- Fotos einer Lieferantenprüfung ---------- */
   function lpFotosLaden() {
@@ -1649,6 +1650,7 @@
       if (!r.texte.length) throw ApiFehler(pdf ? 'In der PDF wurde kein Code gefunden.' : 'Auf dem Foto wurde kein Code gefunden. Bitte den ganzen Zettel scharf fotografieren.', 'KEINE_CODES');
       return api('lpSucheCodes', { codes: r.texte });
     }).then(function (such) {
+      if (such.vorgang && such.treffer >= gelesen.texte.length) return { vorgang: such.vorgang, schonDa: true, doppelt: true };
       if (such.vorgang && such.treffer >= Math.ceil(gelesen.texte.length / 2)) return { vorgang: such.vorgang, schonDa: true };
       // Lieferant: 1. hinterlegte Merkmale in PDF-Text/Codes, 2. bei Fotos Texterkennung, 3. „Lieferant: …“ im PDF-Text
       var treffer = lieferantNachMerkmal(gelesen.text, gelesen.texte);
@@ -1673,9 +1675,10 @@
         var codes = codesFuerServer(gelesen.texte);
         return (codes.length ? api('lpZettel', { vorgang: x.vorgang, codes: codes }) : Promise.resolve()).then(function () { return x.vorgang; });
       }
+      if (x.doppelt && !opt.still) { zettelArbeitZu(); ton('warnung'); toast('Diesen Zettel gibt es schon (' + x.vorgang + ') – verworfen.', true); return x.vorgang; }
       return lpOeffnenAsync(x.vorgang, x.daten).then(function () {
         lpZettelOeffnen();
-        if (x.schonDa) toast('Dieser Zettel ist schon da – vorhandene Prüfung geöffnet.');
+        if (x.schonDa) toast('Zettel gehört zu ' + x.vorgang + ' – nur neue Codes werden ergänzt.');
         lpZettelCodes(gelesen.texte, format);
         if (!x.schonDa && !x.erkannt) $('#lzLetzter').insertAdjacentHTML('beforeend', '<button class="lz-hinweis" id="lzLiefSetzen">Lieferant nicht erkannt – hier antippen und eintragen. Mit Merkmal (z. B. Lieferantennummer) wird er nächstes Mal automatisch erkannt.</button>');
         if ($('#lzLiefSetzen')) $('#lzLiefSetzen').onclick = function () { lpDialog(lpAnsicht().lp); };
@@ -1709,6 +1712,17 @@
     var vg = LP.vorgang;
     leseZettel(datei, function (nr, n) { var el = $('#lzLese'); if (el && n > 1) el.textContent = 'PDF wird gelesen … Seite ' + nr + ' von ' + n; })
       .then(function (r) {
+        if (!r.texte.length) return r;
+        return api('lpSucheCodes', { codes: r.texte }).then(function (such) {
+          r.doppelt = such.vorgang && such.treffer >= r.texte.length ? such.vorgang : ''; return r;
+        }, function () { return r; });
+      })
+      .then(function (r) {
+        if (r.doppelt) {
+          ton('warnung');
+          $('#lzLetzter').innerHTML = '<div class="lz-meldung rot"><b>Diesen Zettel gibt es schon' + (r.doppelt !== vg ? ' (' + esc(r.doppelt) + ')' : ' in dieser Prüfung') + ' – verworfen.</b></div>';
+          return;
+        }
         lpZettelCodes(r.texte, pdf ? 'PDF' + (r.seiten > 1 ? ' (' + r.seiten + ' Seiten)' : '') : 'Foto');
         if (r.texte.length) zettelFuerAblage(datei).then(function (z) { if (z) api('lpZettelAblegen', { vorgang: vg, zettel: z }, { timeout: 120000 }).then(function (d) { if (LP.vorgang === vg) lpDatenSetzen(d); }).catch(function () {}); });
       })
