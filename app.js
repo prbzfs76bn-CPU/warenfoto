@@ -227,7 +227,7 @@
     $('#kachelPruefText').textContent = A().mehrfachscan ? 'Mehrere Artikel nacheinander · Ware ↔ Zettel' : 'Ware ↔ Zettel vergleichen · fotografieren';
     if (aktuelleSeite === 'laden' || aktuelleSeite === 'login') startseite(); else startHinweise();
     warteschlange.anstossen();
-    lieferantenLaden().then(function () { eingangPruefen(false); geoeffneteDateien(); });
+    lieferantenLaden().then(function () { eingangPruefen(false); geoeffneteDateien(); setTimeout(function () { nachZuordnen(false); }, 3000); });
   }
 
   /* ================= Startseite ================= */
@@ -1209,7 +1209,7 @@
               if (aktuelleSeite === 'lpzettel') { LP.daten = d; lpZettelZeichnen(); } else lpOeffnen(d.lp.vorgang, d);
               // Lieferant mit Merkmal hinterlegen → wird beim nächsten Zettel automatisch erkannt
               if (f.merkmal.value.trim()) api('lieferantSpeichern', { name: f.lieferant.value, merkmale: f.merkmal.value, merge: true })
-                .then(function (l) { Z.lieferanten = l.lieferanten; lokal.set('lieferanten', l.lieferanten); toast('Lieferant mit Kürzel gemerkt.'); }).catch(function () {});
+                .then(function (l) { Z.lieferanten = l.lieferanten; lokal.set('lieferanten', l.lieferanten); toast('Lieferant mit Kürzel gemerkt.'); nachZuordnen(false); }).catch(function () {});
             })
             .catch(function (err) { $('#lpFehler').textContent = err.code === 'NETZ' ? err.message + ' Zum Anlegen wird Internet benötigt.' : err.message; btn.disabled = false; });
         };
@@ -1538,6 +1538,50 @@
     });
     return best;
   }
+  /** Zettel ohne erkannten Lieferanten („Zettel 18.12. 17:20“) nachträglich zuordnen,
+   *  sobald es passende Lieferanten gibt. Ändert nur den Namen dieser Prüfungen. */
+  var nzLaeuft = false;
+  function pdfText(bytes) {
+    return pdfjs().then(function (m) { return m.getDocument({ data: bytes }).promise; }).then(function (doc) {
+      var k = Promise.resolve(), zeilen = [];
+      for (var i = 1; i <= Math.min(doc.numPages, 10); i++) (function (nr) {
+        k = k.then(function () { return doc.getPage(nr); }).then(function (s) { return s.getTextContent(); }).then(function (tc) { zeilen.push(tc.items.map(function (x) { return x.str + (x.hasEOL ? '\n' : ' '); }).join('')); });
+      })(i);
+      return k.then(function () { return zeilen.join('\n'); });
+    });
+  }
+  function nachZuordnen(laut) {
+    if (nzLaeuft || !Z.token || !(Z.lieferanten || []).length) return Promise.resolve(0);
+    nzLaeuft = true;
+    var stand = JSON.stringify(Z.lieferanten), versucht = lokal.get('nzVersucht') || {}, n = 0;
+    return api('lpListe', {}, { stumm: true }).then(function (d) {
+      LP.liste = d.liste;
+      var offen = d.liste.filter(function (lp) { return /^Zettel \d/.test(lp.lieferant) && lp.zettel && lp.zettel.length && versucht[lp.vorgang] !== stand; }).slice(0, 15);
+      if (laut && offen.length) toast(mehrzahl(offen.length, 'Zettel', 'Zettel') + ' ohne Lieferant werden geprüft …');
+      var k = Promise.resolve();
+      offen.forEach(function (lp) {
+        k = k.then(function () { return api('zettelLaden', { id: lp.zettel[0].id }, { stumm: true, timeout: 120000 }); }).then(function (z) {
+          var bytes = Uint8Array.from(atob(z.daten), function (c) { return c.charCodeAt(0); });
+          if (/pdf/i.test(z.mime)) return pdfText(bytes);
+          return textAusFoto(new File([bytes], z.name || 'zettel.jpg', { type: z.mime }));
+        }).then(function (text) {
+          versucht[lp.vorgang] = stand; lokal.set('nzVersucht', versucht);
+          var t = lieferantNachMerkmal(text, []);
+          if (!t) return;
+          return api('lpSpeichern', { vorgang: lp.vorgang, clientId: '', lieferant: t.name, datum: lp.datum, bezeichnung: lp.bezeichnung, status: lp.status,
+            bemerkung: lp.bemerkung || ('Lieferant erkannt über „' + t.merkmal + '“') }, { stumm: true }).then(function (r) {
+            n++; for (var i = 0; i < LP.liste.length; i++) if (LP.liste[i].vorgang === lp.vorgang) LP.liste[i].lieferant = t.name;
+          });
+        }).catch(function () {});
+      });
+      return k;
+    }).then(function () {
+      nzLaeuft = false;
+      if (n) { toast(mehrzahl(n, 'Zettel', 'Zettel') + ' nachträglich dem Lieferanten zugeordnet.'); if (aktuelleSeite === 'lpliste' && typeof lpListeZeichnen === 'function') lpListeZeichnen(); }
+      else if (laut) toast('Gespeichert.');
+      return n;
+    }, function () { nzLaeuft = false; return 0; });
+  }
   /** Texterkennung (OCR) für fotografierte Zettel – läuft im Gerät, wird nur bei Bedarf geladen */
   var ocrBereit = null;
   function ocrStarten() {
@@ -1618,7 +1662,7 @@
     });
     function neuAnlegen(such, treffer) {
       var lieferant = treffer ? treffer.name : lieferantAusText(gelesen.text), jetzt = new Date();
-      var name = lieferant || ('Zettel ' + jetzt.toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit' }) + '. ' + jetzt.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' }));
+      var name = lieferant || ('Zettel ' + jetzt.toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit' }).replace(/\.$/, '') + '. ' + jetzt.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' }));
       return zettelFuerAblage(datei).then(function (z) {
         return api('lpSpeichern', { clientId: uuid(), lieferant: name, datum: datumAusText(gelesen.text) || heuteIso(), bezeichnung: 'Wareneingang', bemerkung: treffer ? 'Lieferant erkannt über „' + treffer.merkmal + '“' : '', quelle: opt.quelle || (pdf ? 'PDF' : 'Foto'), zettel: z }, { timeout: 120000 });
       }).then(function (d) { LP.liste.unshift(d.lp); return { vorgang: d.lp.vorgang, daten: d, erkannt: !!lieferant }; });
@@ -2151,7 +2195,7 @@
         $('#fLief', k).onsubmit = function (e) {
           e.preventDefault();
           api('lieferantSpeichern', { id: x.id || '', name: e.target.name.value, merkmale: e.target.merkmale.value })
-            .then(function (d) { Z.lieferanten = d.lieferanten; lokal.set('lieferanten', d.lieferanten); dialogZu(); liefZeichnen(); toast('Gespeichert.'); })
+            .then(function (d) { Z.lieferanten = d.lieferanten; lokal.set('lieferanten', d.lieferanten); dialogZu(); liefZeichnen(); toast('Gespeichert.'); nachZuordnen(true); })
             .catch(function (err) { $('#liefFehler').textContent = err.message; });
         };
       });
