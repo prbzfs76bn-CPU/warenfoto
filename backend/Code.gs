@@ -11,8 +11,8 @@
  * Alles wird beim ersten Aufruf automatisch eingerichtet.
  */
 
-var VERSION = '2.2.0';
-var SCHEMA = '2';
+var VERSION = '3.0.0';
+var SCHEMA = '3';
 var TOKEN_TAGE = 30;            // so lange bleibt man angemeldet
 var TOKEN_TAGE_MERKEN = 180;    // mit „Zugangsdaten merken“
 var MAX_FEHLVERSUCHE = 5;       // danach 5 Minuten Sperre
@@ -26,19 +26,19 @@ var BLATT = {
   pruefungen: { name: 'Prüfungen',    kopf: ['Prüfung-ID','Zeit','Benutzer','Benutzer-ID','Code Ware','Code Zettel','PA Ware','PA Zettel','Ergebnis','Vorgang','Art'] },
   einst:      { name: 'Einstellungen',kopf: ['Schlüssel','Wert'] },
   protokoll:  { name: 'Protokoll',    kopf: ['Zeit','Benutzer','Aktion','Details'] },
-  lp:         { name: 'Lieferantenprüfungen', kopf: ['Vorgang','Lieferant','Datum','Bezeichnung','Bemerkung','Angelegt von','Benutzer-ID','Angelegt','Geändert','Geändert von','Status','Client-ID'] },
+  lp:         { name: 'Lieferantenprüfungen', kopf: ['Vorgang','Lieferant','Datum','Bezeichnung','Bemerkung','Angelegt von','Benutzer-ID','Angelegt','Geändert','Geändert von','Status','Client-ID','Zettel-Dateien','Quelle'] },
   pos:        { name: 'Scanliste',    kopf: ['Pos-ID','Vorgang','Lfd','Partie','Code','Scanzeit','Benutzer','Benutzer-ID','Doppelt','Client-ID','Gelöscht','Geprüft','Geprüft von','Prüf-Code'] }
 };
 // Textspalten (dürfen nicht als Zahl/Datum gedeutet werden)
 var TEXTSPALTEN = { partien: ['A:A'], fotos: ['A:C', 'I:L', 'N:O'], benutzer: ['A:B', 'F:G'], pruefungen: ['A:A', 'E:H', 'J:K'],
-                    lp: ['A:B', 'D:E', 'G:G', 'L:L'], pos: ['A:B', 'D:E', 'H:J', 'N:N'] };
+                    lp: ['A:B', 'D:E', 'G:G', 'L:N'], pos: ['A:B', 'D:E', 'H:J', 'N:N'] };
 
 // Spalten (1-basiert)
 var B = { id:1, login:2, name:3, rolle:4, aktiv:5, salt:6, hash:7, erstellt:8, geaendert:9, letzter:10, fehl:11, gesperrt:12 };
 var P = { partie:1, ordner:2, vorschau:3, fotos:4, next:5, angelegt:6, zuletzt:7, von:8 };
 var F = { id:1, partie:2, datei:3, nr:4, aufnahme:5, gespeichert:6, benutzer:7, benutzerId:8, pruefung:9, datei_id:10, vorschau_id:11, client:12, bytes:13, vorgang:14, lieferant:15 };
 var R = { id:1, zeit:2, benutzer:3, benutzerId:4, codeWare:5, codeZettel:6, paWare:7, paZettel:8, ergebnis:9, vorgang:10, art:11 };
-var L = { vorgang:1, lieferant:2, datum:3, bez:4, bem:5, von:6, vonId:7, angelegt:8, geaendert:9, geaendertVon:10, status:11, client:12 };
+var L = { vorgang:1, lieferant:2, datum:3, bez:4, bem:5, von:6, vonId:7, angelegt:8, geaendert:9, geaendertVon:10, status:11, client:12, zettel:13, quelle:14 };
 var Q = { id:1, vorgang:2, lfd:3, partie:4, code:5, zeit:6, benutzer:7, benutzerId:8, doppelt:9, client:10, geloescht:11, geprueft:12, gepruefVon:13, pruefCode:14 };
 
 var STANDARD_EINST = {
@@ -113,6 +113,14 @@ function verarbeite_(req) {
     case 'lpListeLeeren':     return lpListeLeeren_(u, req);
     case 'pruefungLoeschen':  return pruefungLoeschen_(u, req);
     case 'fotoLoeschen':      return fotoLoeschen_(u, req);
+    case 'lpSucheCodes':      return lpSucheCodes_(req);
+    case 'lpZettelAblegen':   return lpZettelAblegen_(u, req);
+    case 'zettelLaden':       return zettelLaden_(req);
+    case 'lpFotos':           return lpFotos_(req);
+    case 'eingangListe':      return eingangListe_();
+    case 'eingangNehmen':     return eingangNehmen_(u, req);
+    case 'eingangErledigt':   return eingangErledigt_(u, req);
+    case 'eingangZurueck':    return eingangZurueck_(req);
   }
   // ---- nur Administrator ----
   if (u.rolle !== 'Administrator') throw fehler_('Keine Berechtigung.', 'RECHTE');
@@ -157,9 +165,27 @@ function einrichten_() {
       props.setProperty('FOTO_ORDNER_ID', fotos.getId());
       try { DriveApp.getFileById(props.getProperty('SS_ID')).moveTo(haupt); } catch (x) {}
     }
-    if (props.getProperty('SCHEMA') !== SCHEMA) { schemaErgaenzen_(); props.setProperty('SCHEMA', SCHEMA); }
+    if (props.getProperty('SCHEMA') !== SCHEMA) { schemaErgaenzen_(); ordnerErgaenzen_(); props.setProperty('SCHEMA', SCHEMA); }
   } finally { lock.releaseLock(); }
 }
+
+/** Ordner für Zettel und den Eingang (Warenprogramm/WhatsApp speichern dorthin) */
+function ordnerErgaenzen_() {
+  var props = PropertiesService.getScriptProperties();
+  var haupt = DriveApp.getFolderById(props.getProperty('HAUPT_ORDNER_ID'));
+  var unter = function (eltern, name, key) {
+    var id = props.getProperty(key);
+    if (id) { try { DriveApp.getFolderById(id); return; } catch (x) {} }
+    var it = eltern.getFoldersByName(name);
+    props.setProperty(key, (it.hasNext() ? it.next() : eltern.createFolder(name)).getId());
+  };
+  unter(haupt, 'Zettel', 'ZETTEL_ORDNER_ID');
+  unter(haupt, 'Eingang', 'EINGANG_ORDNER_ID');
+  var eingang = DriveApp.getFolderById(props.getProperty('EINGANG_ORDNER_ID'));
+  unter(eingang, 'in Arbeit', 'ARBEIT_ORDNER_ID');
+  unter(eingang, 'erledigt', 'ERLEDIGT_ORDNER_ID');
+}
+function ordner_(key) { return DriveApp.getFolderById(PropertiesService.getScriptProperties().getProperty(key)); }
 
 /**
  * Bringt eine bestehende Tabelle auf den neuen Stand, ohne vorhandene Daten anzufassen:
@@ -578,7 +604,8 @@ function uebersicht_() {
   }
   return { partien: Math.max(0, blatt_('partien').getLastRow() - 1), fotos: Math.max(0, blatt_('fotos').getLastRow() - 1),
            heuteOk: ok, heuteAbweichung: abw, tabelleUrl: ss_().getUrl(),
-           ordnerUrl: DriveApp.getFolderById(PropertiesService.getScriptProperties().getProperty('FOTO_ORDNER_ID')).getUrl() };
+           ordnerUrl: DriveApp.getFolderById(PropertiesService.getScriptProperties().getProperty('FOTO_ORDNER_ID')).getUrl(),
+           eingangUrl: ordner_('EINGANG_ORDNER_ID').getUrl() };
 }
 
 /* =========================== Lieferantenprüfung =========================== */
@@ -591,7 +618,9 @@ function lpObjekt_(r) {
   return { vorgang: String(r[L.vorgang - 1]), lieferant: String(r[L.lieferant - 1]), datum: datumTag_(r[L.datum - 1]),
            bezeichnung: String(r[L.bez - 1]), bemerkung: String(r[L.bem - 1]), angelegtVon: String(r[L.von - 1]),
            angelegt: datumIso_(r[L.angelegt - 1]), geaendert: datumIso_(r[L.geaendert - 1]), geaendertVon: String(r[L.geaendertVon - 1]),
-           status: String(r[L.status - 1] || 'offen') };
+           status: String(r[L.status - 1] || 'offen'),
+           zettel: String(r[L.zettel - 1] || '').split(',').filter(String).map(function (x) { var p = x.split('|'); return { id: p[0], typ: p[1] || '' }; }),
+           quelle: String(r[L.quelle - 1] || '') };
 }
 function datumTag_(v) {
   if (!v) return '';
@@ -669,7 +698,8 @@ function lpSpeichern_(u, req) {
       vorgang = 'LP-' + jahr + '-' + ('000' + nr).slice(-Math.max(4, String(nr).length));
       while (findeZeile_(sh, L.vorgang, vorgang)) { nr++; vorgang = 'LP-' + jahr + '-' + ('000' + nr).slice(-Math.max(4, String(nr).length)); }
       props.setProperty('LP_NR_' + jahr, String(nr));
-      sh.appendRow([vorgang, lieferant, datum, bez, bem, u.name, u.id, jetzt, jetzt, u.name, 'offen', cid]);
+      sh.appendRow([vorgang, lieferant, datum, bez, bem, u.name, u.id, jetzt, jetzt, u.name, 'offen', cid, '', String(req.quelle || '').slice(0, 40)]);
+      if (req.zettel) zettelSpeichern_(sh, sh.getLastRow(), vorgang, lieferant, req.zettel);
       protokoll_(u.login, 'Lieferantenprüfung angelegt', vorgang + ' ' + lieferant);
     }
     SpreadsheetApp.flush();
@@ -696,7 +726,12 @@ function lpLaden_(vorgang) {
     var r = pr.getRange(zz, 1, 1, BLATT.pruefungen.kopf.length).getValues()[0];
     if (r[R.ergebnis - 1] === 'NICHT_IN_LISTE') abw.push({ id: String(r[R.id - 1]), partie: String(r[R.paWare - 1]), code: String(r[R.codeWare - 1]), zeit: datumIso_(r[R.zeit - 1]), benutzer: String(r[R.benutzer - 1]) });
   });
-  return { lp: lp, positionen: pos, abweichungen: abw, zaehler: zaehler_(pos), stand: Date.now() };
+  var fs = blatt_('fotos'), lpFotos = [];
+  findeZeilen_(fs, F.vorgang, vorgang).forEach(function (zz) {
+    var r = fs.getRange(zz, 1, 1, BLATT.fotos.kopf.length).getValues()[0];
+    lpFotos.push({ id: String(r[F.id - 1]), dateiname: String(r[F.datei - 1]), partie: String(r[F.partie - 1]), aufnahme: datumIso_(r[F.aufnahme - 1]), benutzer: String(r[F.benutzer - 1]), vorschauId: String(r[F.vorschau_id - 1] || r[F.datei_id - 1]) });
+  });
+  return { lp: lp, positionen: pos, abweichungen: abw, zaehler: zaehler_(pos), fotos: lpFotos, stand: Date.now() };
 }
 
 /** Codes vom Wareneingabezettel übernehmen. Jede erkannte Partie wird eine Zeile der Scanliste. */
@@ -782,6 +817,11 @@ function lpWare_(u, req) {
     }
   } finally { lock.releaseLock(); }
   var d = lpLaden_(vorgang);
+  if (d.zaehler.erwartet && !d.zaehler.offen && d.lp.status !== 'abgeschlossen') {     // alles geprüft → fertig
+    var lz = findeZeile_(blatt_('lp'), L.vorgang, vorgang);
+    blatt_('lp').getRange(lz, L.status).setValue('abgeschlossen');
+    d.lp.status = 'abgeschlossen'; d.fertig = true;
+  }
   d.ergebnis = ergebnis; d.partie = partie;
   return d;
 }
@@ -873,6 +913,86 @@ function vorgaengeZuPartie_(partie) {
     var z = findeZeile_(lsh, L.vorgang, v);
     return z ? lpObjekt_(lsh.getRange(z, 1, 1, BLATT.lp.kopf.length).getValues()[0]) : null;
   }).filter(function (x) { return x; });
+}
+
+/* =========================== Zettel-Dateien & Eingang =========================== */
+
+/** Zettel (Foto/PDF) im Ordner „Zettel“ ablegen und an die Lieferantenprüfung hängen */
+function zettelSpeichern_(sh, zeile, vorgang, lieferant, z) {
+  var mime = /pdf/i.test(z.mime || '') ? 'application/pdf' : 'image/jpeg';
+  var bytes = Utilities.base64Decode(String(z.daten || '').replace(/^data:[^,]*,/, ''));
+  if (bytes.length < 100) return;
+  var name = vorgang + ' ' + String(lieferant).replace(/[\\/:*?"<>|]/g, ' ').slice(0, 60) + (mime === 'application/pdf' ? '.pdf' : '.jpg');
+  var datei = ordner_('ZETTEL_ORDNER_ID').createFile(Utilities.newBlob(bytes, mime, name));
+  var alt = String(sh.getRange(zeile, L.zettel).getValue() || '');
+  sh.getRange(zeile, L.zettel).setValue((alt ? alt + ',' : '') + datei.getId() + '|' + (mime === 'application/pdf' ? 'pdf' : 'bild'));
+}
+function lpZettelAblegen_(u, req) {
+  var sh = blatt_('lp'), z = findeZeile_(sh, L.vorgang, String(req.vorgang || ''));
+  if (!z) throw fehler_('Lieferantenprüfung nicht gefunden.', 'EINGABE');
+  zettelSpeichern_(sh, z, String(req.vorgang), String(sh.getRange(z, L.lieferant).getValue()), req.zettel || {});
+  return lpLaden_(String(req.vorgang));
+}
+/** Vorschaubilder der Fotos einer Lieferantenprüfung */
+function lpFotos_(req) {
+  var fs = blatt_('fotos'), liste = [];
+  findeZeilen_(fs, F.vorgang, String(req.vorgang || '')).slice(-80).forEach(function (zz) {
+    var r = fs.getRange(zz, 1, 1, BLATT.fotos.kopf.length).getValues()[0], v = '';
+    try { v = Utilities.base64Encode(DriveApp.getFileById(String(r[F.vorschau_id - 1] || r[F.datei_id - 1])).getBlob().getBytes()); } catch (x) {}
+    liste.push({ id: String(r[F.id - 1]), dateiname: String(r[F.datei - 1]), partie: String(r[F.partie - 1]), aufnahme: datumIso_(r[F.aufnahme - 1]), benutzer: String(r[F.benutzer - 1]), vorschau: v });
+  });
+  return { fotos: liste };
+}
+function zettelLaden_(req) {
+  var d = DriveApp.getFileById(String(req.id || ''));
+  return { name: d.getName(), mime: d.getBlob().getContentType(), daten: Utilities.base64Encode(d.getBlob().getBytes()) };
+}
+/** Welche Lieferantenprüfung enthält diese Codes schon? (gleicher Zettel zweimal) */
+function lpSucheCodes_(req) {
+  var codes = {}; (req.codes || []).forEach(function (c) { codes[String(c)] = true; });
+  var zaehl = {};
+  zeilenAlle_('pos').forEach(function (r) { if (!istGeloescht_(r) && codes[String(r[Q.code - 1])]) zaehl[String(r[Q.vorgang - 1])] = (zaehl[String(r[Q.vorgang - 1])] || 0) + 1; });
+  var best = '', n = 0; Object.keys(zaehl).forEach(function (v) { if (zaehl[v] > n) { n = zaehl[v]; best = v; } });
+  return { vorgang: best, treffer: n };
+}
+/** Eingang: Dateien, die das Warenprogramm (oder WhatsApp über Google Drive) dort ablegt */
+function eingangListe_() {
+  var ein = ordner_('EINGANG_ORDNER_ID'), arbeit = ordner_('ARBEIT_ORDNER_ID'), liste = [];
+  // hängen gebliebene Dateien (> 10 min in Arbeit) zurücklegen
+  var it = arbeit.getFiles();
+  while (it.hasNext()) { var a = it.next(); if (Date.now() - datumMs_(a.getDescription()) > 600000) a.moveTo(ein); }
+  it = ein.getFiles();
+  while (it.hasNext() && liste.length < 30) {
+    var f = it.next(), mime = f.getMimeType();
+    if (!/pdf|image/i.test(mime)) continue;
+    liste.push({ id: f.getId(), name: f.getName(), mime: mime, groesse: f.getSize() });
+  }
+  return { dateien: liste, url: ein.getUrl() };
+}
+function eingangNehmen_(u, req) {
+  var lock = LockService.getScriptLock(); lock.waitLock(30000);
+  try {
+    var f = DriveApp.getFileById(String(req.id || '')), ein = ordner_('EINGANG_ORDNER_ID');
+    var drin = false, p = f.getParents(); while (p.hasNext()) if (p.next().getId() === ein.getId()) drin = true;
+    if (!drin) return { vergeben: true };                 // nimmt gerade ein anderes Gerät
+    if (f.getSize() > 25 * 1024 * 1024) throw fehler_('Datei ist zu groß (über 25 MB): ' + f.getName(), 'EINGABE');
+    f.setDescription(new Date().toISOString());
+    f.moveTo(ordner_('ARBEIT_ORDNER_ID'));
+    return { name: f.getName(), mime: f.getMimeType(), daten: Utilities.base64Encode(f.getBlob().getBytes()) };
+  } finally { lock.releaseLock(); }
+}
+function eingangErledigt_(u, req) {
+  var f = DriveApp.getFileById(String(req.id || ''));
+  f.setDescription('Übernommen als ' + String(req.vorgang || '') + ' von ' + u.name);
+  f.moveTo(ordner_('ERLEDIGT_ORDNER_ID'));
+  protokoll_(u.login, 'Eingang übernommen', f.getName() + ' → ' + req.vorgang);
+  return { ok: true };
+}
+function eingangZurueck_(req) {
+  var f = DriveApp.getFileById(String(req.id || ''));
+  f.setDescription(String(req.fehler || 'Fehler') + ' – ' + new Date().toISOString());
+  f.moveTo(ordner_('ERLEDIGT_ORDNER_ID'));          // nicht lesbare Dateien nicht endlos wiederholen
+  return { ok: true };
 }
 
 /* =========================== Hilfen =========================== */
