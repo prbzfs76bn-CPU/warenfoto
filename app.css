@@ -393,3 +393,32 @@ input[type=date]{min-height:58px;-webkit-appearance:none;appearance:none}
 #ablage{position:fixed;inset:0;z-index:80;background:#1f2326e6;display:flex;align-items:center;justify-content:center;padding:30px;pointer-events:none}
 .ablage-karte{border:4px dashed var(--akzent);border-radius:28px;padding:50px 40px;text-align:center;display:flex;flex-direction:column;align-items:center;gap:10px;max-width:520px;width:100%}
 .ablage-karte svg{width:80px;height:80px;color:var(--akzent)}.ablage-karte b{font-size:26px}.ablage-karte small{color:var(--leise);font-size:16px}
+
+/* ===== Version 3 ===== */
+body.touch .nur-pc{display:none!important}body:not(.touch) .nur-touch{display:none!important}
+.lp-neu{display:flex;flex-direction:column;gap:10px}
+#btnLpDatei{background:var(--flaeche2);color:var(--text)}
+body:not(.touch) #btnLpDatei{background:var(--akzent);color:#06231f}
+.ablage-box{display:flex;align-items:center;gap:16px;border:3px dashed #22c3b066;border-radius:18px;padding:22px;color:var(--text)}
+.ablage-box svg{width:46px;height:46px;color:var(--akzent)}.ablage-box b{display:block;font-size:19px}.ablage-box small{color:var(--leise)}
+.lp-suche{position:static;margin:16px 0 8px;padding:0;background:none}
+.lp-suche input{font-size:19px;text-transform:none;font-weight:600}
+.klein-seg{width:200px;margin:0 0 4px}
+.lp-karte{position:relative;padding-right:56px}
+.lpk-weg{position:absolute;right:8px;top:50%;transform:translateY(-50%);width:40px;height:40px;border-radius:12px;display:grid;place-items:center;color:#ff8a8a;background:var(--flaeche2)}
+.lpk-weg svg{width:20px;height:20px}
+.lp-zettel-knoepfe{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.lp-zettel-knoepfe .btn{min-height:44px;font-size:15px;padding:0 14px}
+.lp-fertig{background:radial-gradient(circle at 50% 0,#22d566,#0f8a3e);border-radius:var(--radius);padding:18px;text-align:center;margin-bottom:14px;color:#fff}
+.lp-fertig b{display:block;font-size:26px;font-weight:900}
+.lp-fotos-titel{margin:22px 0 8px;font-size:19px;font-weight:800}
+.hinweis-eingang{background:#22c3b01f;border-color:#22c3b066}
+.lz-hinweis{margin-top:10px;background:#f5a52422;color:var(--akzent2);border-radius:12px;padding:10px 12px;font-weight:700}
+#arbeit{position:fixed;inset:0;z-index:85;background:#1f2326e0;display:flex;align-items:center;justify-content:center}
+.arbeit-karte{display:flex;flex-direction:column;align-items:center;gap:16px;font-size:20px;text-align:center;padding:20px}
+.arbeit-karte .spinner{width:56px;height:56px}
+#zettelAnsicht{position:fixed;inset:0;z-index:55;background:#000;display:flex;flex-direction:column}
+#zaInfo{flex:1;color:#ddd;font-weight:700}
+.za-seiten{flex:1;overflow:auto;padding:10px;display:flex;flex-direction:column;gap:10px;align-items:center;-webkit-overflow-scrolling:touch}
+.za-seiten img,.za-seiten canvas{max-width:100%;height:auto;background:#fff;border-radius:6px}
+.erg-gefunden{margin:6px 0 14px}

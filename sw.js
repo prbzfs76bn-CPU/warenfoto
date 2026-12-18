@@ -1,5 +1,5 @@
 /* Service Worker: App-Dateien offline verfügbar halten. Server-Anfragen (Google) werden nicht abgefangen. */
-var CACHE = 'warenfoto-v3';
+var CACHE = 'warenfoto-v4';
 var DATEIEN = ['./', 'index.html', 'app.css?v=2', 'app.js?v=2', 'pa.js?v=2', 'config.js?v=2', 'zxing-reader.js?v=3.1.9', 'zxing_reader.wasm?v=3.1.9', 'manifest.json', 'icon-192.png', 'icon-512.png', 'apple-touch-icon.png', 'favicon.png'];
 self.addEventListener('install', function (e) { e.waitUntil(caches.open(CACHE).then(function (c) { return c.addAll(DATEIEN); }).then(function () { return self.skipWaiting(); })); });
 self.addEventListener('activate', function (e) {
@@ -7,6 +7,16 @@ self.addEventListener('activate', function (e) {
 });
 self.addEventListener('fetch', function (e) {
   var r = e.request;
+  // „Teilen“ an die App (Android): Datei merken, dann die App öffnen
+  if (r.method === 'POST' && new URL(r.url).pathname.slice(-7) === '/teilen') {
+    e.respondWith(r.formData().then(function (fd) {
+      var f = fd.get('datei');
+      return caches.open('geteilt').then(function (c) {
+        return f ? c.put('datei', new Response(f, { headers: { 'content-type': f.type || 'application/octet-stream', 'x-name': encodeURIComponent(f.name || 'Zettel') } })) : null;
+      });
+    }).then(function () { return Response.redirect('./?geteilt=1', 303); }, function () { return Response.redirect('./', 303); }));
+    return;
+  }
   if (r.method !== 'GET' || new URL(r.url).origin !== location.origin) return;
   var wasm = r.url.indexOf('.wasm') > -1;
   if (wasm) { e.respondWith(caches.match(r).then(function (t) { return t || fetch(r); })); return; }
