@@ -194,7 +194,7 @@
   });
   function passwortDialog() {
     dialog('<h2>Passwort ändern</h2><form id="fPw"><label>Bisheriges Passwort<input type="password" name="alt" autocomplete="current-password" required></label>' +
-      '<label>Neues Passwort (mind. 6 Zeichen)<input type="password" name="neu" autocomplete="new-password" minlength="6" required></label>' +
+      '<label>Neues Passwort (mind. 4 Zeichen)<input type="password" name="neu" autocomplete="new-password" minlength="4" required></label>' +
       '<p class="fehlertext" id="pwFehler"></p><div class="dlg-knoepfe"><button class="btn btn-primaer btn-gross">Speichern</button><button type="button" class="btn btn-sekundaer" id="pwAbbr">Abbrechen</button></div></form>',
       function (k) {
         $('#pwAbbr', k).onclick = dialogZu;
@@ -781,7 +781,7 @@
       '<label>Benutzername (für die Anmeldung)<input name="login" value="' + esc(u.benutzername) + '" required autocapitalize="none" autocorrect="off" spellcheck="false" autocomplete="off"></label>' +
       '<label>Berechtigung</label><div class="segment"><button type="button" data-r="Benutzer">Benutzer</button><button type="button" data-r="Administrator">Administrator</button></div>' +
       (neu ? '' : '<label class="schalter" style="margin-top:12px"><input type="checkbox" name="aktiv"' + (u.aktiv ? ' checked' : '') + '><span></span>Aktiv (darf sich anmelden)</label>') +
-      '<label>' + (neu ? 'Passwort (mind. 6 Zeichen)' : 'Neues Passwort (leer lassen = unverändert)') + '<input name="pw" type="text" autocomplete="new-password" autocapitalize="none" autocorrect="off" spellcheck="false"' + (neu ? ' required minlength="6"' : '') + '></label>' +
+      '<label>' + (neu ? 'Passwort (mind. 4 Zeichen)' : 'Neues Passwort (leer lassen = unverändert)') + '<input name="pw" type="text" autocomplete="new-password" autocapitalize="none" autocorrect="off" spellcheck="false"' + (neu ? ' required minlength="4"' : '') + '></label>' +
       '<p class="fehlertext" id="benFehler"></p><div class="dlg-knoepfe"><button class="btn btn-primaer btn-gross">Speichern</button><button type="button" class="btn btn-sekundaer" id="benAbbr">Abbrechen</button></div></form>',
       function (k) {
         var rolle = u.rolle;
