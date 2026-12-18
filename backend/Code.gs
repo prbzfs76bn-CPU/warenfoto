@@ -43,6 +43,7 @@ var L = { vorgang:1, lieferant:2, datum:3, bez:4, bem:5, von:6, vonId:7, angeleg
 var Q = { id:1, vorgang:2, lfd:3, partie:4, code:5, zeit:6, benutzer:7, benutzerId:8, doppelt:9, client:10, geloescht:11, geprueft:12, gepruefVon:13, pruefCode:14 };
 
 var STANDARD_EINST = {
+  mailAdresse: 'thomasadh321+lhwarenkontrolle@gmail.com',   // Zettel per E-Mail (in den Einstellungen änderbar)
   praefix: 'PA',
   nullenEntfernen: 'ja',
   // Regeln werden der Reihe nach probiert; die erste Klammer-Gruppe ist die Nummer.
