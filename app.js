@@ -1182,7 +1182,7 @@
       '<datalist id="lpNamen">' + Object.keys(namen).map(function (n) { return '<option value="' + esc(n) + '">'; }).join('') + '</datalist>' +
       '<div class="zeile2 stapeln"><label>Datum<input name="datum" type="date" value="' + esc(lp.datum || heuteIso()) + '" required></label>' +
       '<label>Bezeichnung<input name="bezeichnung" value="' + esc(lp.bezeichnung) + '" placeholder="Wareneingang"></label></div>' +
-      '<label>Merkmal zum Wiedererkennen <span class="leise">(z. B. Lieferantennummer – optional)</span><input name="merkmal" autocomplete="off" placeholder="z. B. 70012"></label>' +
+      '<label>Kürzel <span class="leise">(optional)</span><input name="merkmal" autocomplete="off" placeholder="z. B. VDH"></label>' +
       '<label>Bemerkung<textarea name="bemerkung" rows="2" style="font-family:inherit;font-size:17px">' + esc(lp.bemerkung) + '</textarea></label>' +
       (neu ? '<p class="leise" style="font-size:14px">Angelegt von: ' + esc(Z.benutzer.name) + '</p>' : '<label>Status</label><div class="segment"><button type="button" data-s="offen">Offen</button><button type="button" data-s="abgeschlossen">Abgeschlossen</button></div>') +
       '<p class="fehlertext" id="lpFehler"></p><div class="dlg-knoepfe"><button class="btn btn-primaer btn-gross">' + (neu ? 'Anlegen' : 'Speichern') + '</button><button type="button" class="btn btn-sekundaer" id="lpAbbr">Abbrechen</button>' +
@@ -1209,7 +1209,7 @@
               if (aktuelleSeite === 'lpzettel') { LP.daten = d; lpZettelZeichnen(); } else lpOeffnen(d.lp.vorgang, d);
               // Lieferant mit Merkmal hinterlegen → wird beim nächsten Zettel automatisch erkannt
               if (f.merkmal.value.trim()) api('lieferantSpeichern', { name: f.lieferant.value, merkmale: f.merkmal.value, merge: true })
-                .then(function (l) { Z.lieferanten = l.lieferanten; lokal.set('lieferanten', l.lieferanten); toast('Lieferant mit Merkmal gemerkt.'); }).catch(function () {});
+                .then(function (l) { Z.lieferanten = l.lieferanten; lokal.set('lieferanten', l.lieferanten); toast('Lieferant mit Kürzel gemerkt.'); }).catch(function () {});
             })
             .catch(function (err) { $('#lpFehler').textContent = err.code === 'NETZ' ? err.message + ' Zum Anlegen wird Internet benötigt.' : err.message; btn.disabled = false; });
         };
@@ -2125,7 +2125,7 @@
   function liefZeichnen() {
     var l = Z.lieferanten || [];
     $('#liefListe').innerHTML = l.length ? l.map(function (x, i) {
-      return '<div class="lief-zeile"><button class="lief-text" data-i="' + i + '"><b>' + esc(x.name) + '</b><span>' + (x.merkmale.length ? x.merkmale.map(function (m) { return '<i>' + esc(m) + '</i>'; }).join('') : '<small class="leise">keine Merkmale</small>') + '</span></button>' +
+      return '<div class="lief-zeile"><button class="lief-text" data-i="' + i + '"><b>' + esc(x.name) + '</b><span>' + (x.merkmale.length ? x.merkmale.map(function (m) { return '<i>' + esc(m) + '</i>'; }).join('') : '<small class="leise">kein Kürzel</small>') + '</span></button>' +
         '<button class="mini-weg" data-weg="' + i + '" aria-label="Löschen">' + ICON.muell + '</button></div>';
     }).join('') : '<p class="leise klein">Noch keine Lieferanten hinterlegt.</p>';
     $$('#liefListe .lief-text').forEach(function (b) { b.onclick = function () { liefDialog(l[+b.dataset.i]); }; });
@@ -2142,8 +2142,8 @@
     var neu = !x; x = x || { name: '', merkmale: [] };
     dialog('<h2>' + (neu ? 'Lieferant hinzufügen' : 'Lieferant bearbeiten') + '</h2><form id="fLief">' +
       '<label>Name<input name="name" value="' + esc(x.name) + '" required autocomplete="off" placeholder="z. B. VDH Blumen GmbH"></label>' +
-      '<label>Merkmale <span class="leise">(mit Komma trennen)</span><input name="merkmale" value="' + esc(x.merkmale.join(', ')) + '" autocomplete="off" placeholder="z. B. 70012, VDH, DE123456789"></label>' +
-      '<p class="leise klein">Lieferantennummer, Kürzel, USt-ID oder ein Wort, das nur auf den Zetteln dieses Lieferanten steht. Wird eins davon auf dem Zettel gefunden, wird der Lieferant automatisch eingetragen.</p>' +
+      '<label>Kürzel <span class="leise">(mehrere mit Komma trennen)</span><input name="merkmale" value="' + esc(x.merkmale.join(', ')) + '" autocomplete="off" placeholder="z. B. VDH"></label>' +
+      '<p class="leise klein">Steht der Name oder das Kürzel auf dem Zettel, wird der Lieferant automatisch eingetragen.</p>' +
       '<p class="fehlertext" id="liefFehler"></p><div class="dlg-knoepfe"><button class="btn btn-primaer btn-gross">Speichern</button><button type="button" class="btn btn-sekundaer" id="liefAbbr">Abbrechen</button></div></form>',
       function (k) {
         if (neu) setTimeout(function () { $('[name=name]', k).focus(); }, 60);
