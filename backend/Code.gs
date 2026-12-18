@@ -11,8 +11,8 @@
  * Alles wird beim ersten Aufruf automatisch eingerichtet.
  */
 
-var VERSION = '3.0.0';
-var SCHEMA = '3';
+var VERSION = '3.2.0';
+var SCHEMA = '4';
 var TOKEN_TAGE = 30;            // so lange bleibt man angemeldet
 var TOKEN_TAGE_MERKEN = 180;    // mit „Zugangsdaten merken“
 var MAX_FEHLVERSUCHE = 5;       // danach 5 Minuten Sperre
@@ -27,11 +27,12 @@ var BLATT = {
   einst:      { name: 'Einstellungen',kopf: ['Schlüssel','Wert'] },
   protokoll:  { name: 'Protokoll',    kopf: ['Zeit','Benutzer','Aktion','Details'] },
   lp:         { name: 'Lieferantenprüfungen', kopf: ['Vorgang','Lieferant','Datum','Bezeichnung','Bemerkung','Angelegt von','Benutzer-ID','Angelegt','Geändert','Geändert von','Status','Client-ID','Zettel-Dateien','Quelle'] },
+  lief:       { name: 'Lieferanten',  kopf: ['ID','Name','Merkmale','Angelegt','Geändert','Geändert von'] },
   pos:        { name: 'Scanliste',    kopf: ['Pos-ID','Vorgang','Lfd','Partie','Code','Scanzeit','Benutzer','Benutzer-ID','Doppelt','Client-ID','Gelöscht','Geprüft','Geprüft von','Prüf-Code'] }
 };
 // Textspalten (dürfen nicht als Zahl/Datum gedeutet werden)
 var TEXTSPALTEN = { partien: ['A:A'], fotos: ['A:C', 'I:L', 'N:O'], benutzer: ['A:B', 'F:G'], pruefungen: ['A:A', 'E:H', 'J:K'],
-                    lp: ['A:B', 'D:E', 'G:G', 'L:N'], pos: ['A:B', 'D:E', 'H:J', 'N:N'] };
+                    lp: ['A:B', 'D:E', 'G:G', 'L:N'], lief: ['A:C'], pos: ['A:B', 'D:E', 'H:J', 'N:N'] };
 
 // Spalten (1-basiert)
 var B = { id:1, login:2, name:3, rolle:4, aktiv:5, salt:6, hash:7, erstellt:8, geaendert:9, letzter:10, fehl:11, gesperrt:12 };
@@ -117,7 +118,11 @@ function verarbeite_(req) {
     case 'lpZettelAblegen':   return lpZettelAblegen_(u, req);
     case 'zettelLaden':       return zettelLaden_(req);
     case 'lpFotos':           return lpFotos_(req);
+    case 'lieferantenListe':  return lieferantenListe_();
+    case 'lieferantSpeichern':return lieferantSpeichern_(u, req);
+    case 'lieferantLoeschen': return lieferantLoeschen_(u, req);
     case 'eingangListe':      return eingangListe_();
+    case 'mailAbrufen':       return mailAbholen_(true);
     case 'eingangNehmen':     return eingangNehmen_(u, req);
     case 'eingangErledigt':   return eingangErledigt_(u, req);
     case 'eingangZurueck':    return eingangZurueck_(req);
@@ -402,7 +407,8 @@ function einstellungenFuerApp_() {
   return {
     praefix: e.praefix, nullenEntfernen: e.nullenEntfernen !== 'nein', regeln: regeln,
     fotoMaxPixel: Number(e.fotoMaxPixel) || 2000, fotoQualitaet: Number(e.fotoQualitaet) || 0.85,
-    ablauf: SCHALTER.reduce(function (o, k) { o[k] = String(e[k] || STANDARD_EINST[k]) === 'ja'; return o; }, {})
+    ablauf: SCHALTER.reduce(function (o, k) { o[k] = String(e[k] || STANDARD_EINST[k]) === 'ja'; return o; }, {}),
+    mailAdresse: String(e.mailAdresse || ''), mailKonto: mailKonto_()
   };
 }
 function einstellungenSpeichern_(admin, req) {
@@ -424,6 +430,11 @@ function einstellungenSpeichern_(admin, req) {
   }
   if (neu.fotoMaxPixel !== undefined) werte.fotoMaxPixel = String(Math.min(4000, Math.max(800, Number(neu.fotoMaxPixel) || 2000)));
   if (neu.fotoQualitaet !== undefined) werte.fotoQualitaet = String(Math.min(0.95, Math.max(0.5, Number(neu.fotoQualitaet) || 0.85)));
+  if (neu.mailAdresse !== undefined) {
+    var ma = String(neu.mailAdresse).trim().toLowerCase();
+    if (ma && !/^[^\s@()"]+@[^\s@()"]+\.[a-z]{2,}$/.test(ma)) throw fehler_('Bitte eine gültige E-Mail-Adresse eingeben.', 'EINGABE');
+    werte.mailAdresse = ma;
+  }
   if (neu.ablauf) SCHALTER.forEach(function (k) { if (neu.ablauf[k] !== undefined) werte[k] = neu.ablauf[k] ? 'ja' : 'nein'; });
   var sh = blatt_('einst'), n = sh.getLastRow() - 1;
   var daten = n > 0 ? sh.getRange(2, 1, n, 2).getValues() : [];
@@ -957,6 +968,8 @@ function lpSucheCodes_(req) {
 }
 /** Eingang: Dateien, die das Warenprogramm (oder WhatsApp über Google Drive) dort ablegt */
 function eingangListe_() {
+  var mail = {};
+  try { mail = mailAbholen_(false); } catch (x) { mail = { fehler: String(x.message || x) }; }
   var ein = ordner_('EINGANG_ORDNER_ID'), arbeit = ordner_('ARBEIT_ORDNER_ID'), liste = [];
   // hängen gebliebene Dateien (> 10 min in Arbeit) zurücklegen
   var it = arbeit.getFiles();
@@ -967,7 +980,49 @@ function eingangListe_() {
     if (!/pdf|image/i.test(mime)) continue;
     liste.push({ id: f.getId(), name: f.getName(), mime: mime, groesse: f.getSize() });
   }
-  return { dateien: liste, url: ein.getUrl() };
+  return { dateien: liste, url: ein.getUrl(), mail: mail };
+}
+
+/* =========================== Zettel per E-Mail =========================== */
+var MAIL_LABEL = 'Warenfoto-Eingang';
+function mailKonto_() {
+  try { return Session.getEffectiveUser().getEmail() || ''; } catch (x) { return ''; }
+}
+/** Holt Anhänge (PDF/Foto) von Mails an die eingestellte Adresse in den Eingang-Ordner.
+ *  Die Mails werden nicht gelöscht, nur mit dem Label „Warenfoto-Eingang“ markiert. */
+function mailAbholen_(sofort) {
+  var adr = String(einstellungen_().mailAdresse || '').trim().toLowerCase();
+  if (!adr) return { aus: true, neu: 0 };
+  var cache = CacheService.getScriptCache();
+  if (!sofort && cache.get('mailZeit')) return { neu: 0 };
+  cache.put('mailZeit', '1', 60);
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(10000)) return { neu: 0 };
+  try {
+    var label = GmailApp.getUserLabelByName(MAIL_LABEL) || GmailApp.createLabel(MAIL_LABEL);
+    var such = '(to:' + adr + ' OR cc:' + adr + ' OR deliveredto:' + adr + ') has:attachment -label:' + MAIL_LABEL.toLowerCase() + ' newer_than:60d';
+    var threads = GmailApp.search(such, 0, 20), ein = ordner_('EINGANG_ORDNER_ID'), neu = 0;
+    threads.forEach(function (t) {
+      t.getMessages().forEach(function (m) {
+        m.getAttachments({ includeInlineImages: false }).forEach(function (a) {
+          var typ = String(a.getContentType() || ''), name = String(a.getName() || 'Anhang');
+          var ok = /pdf|image\/(jpe?g|png|webp)/i.test(typ) || /\.(pdf|jpe?g|png)$/i.test(name);
+          if (!ok || a.getSize() > 25 * 1024 * 1024) return;
+          var f = ein.createFile(a.copyBlob());
+          f.setName(name);
+          f.setDescription('E-Mail von ' + m.getFrom() + ' – ' + m.getSubject());
+          neu++;
+        });
+      });
+      t.addLabel(label);
+    });
+    if (neu) protokoll_('E-Mail', 'Zettel per E-Mail', neu + ' Datei(en) an ' + adr);
+    return { neu: neu };
+  } finally { lock.releaseLock(); }
+}
+/** Einmal im Editor ausführen, um den Gmail-Zugriff zu erlauben. Ändert nichts. */
+function mailZugriffErlauben() {
+  Logger.log('Konto: ' + mailKonto_() + ' · Label vorhanden: ' + !!GmailApp.getUserLabelByName(MAIL_LABEL) + ' · Mails: ' + GmailApp.search('has:attachment', 0, 1).length);
 }
 function eingangNehmen_(u, req) {
   var lock = LockService.getScriptLock(); lock.waitLock(30000);
@@ -993,6 +1048,45 @@ function eingangZurueck_(req) {
   f.setDescription(String(req.fehler || 'Fehler') + ' – ' + new Date().toISOString());
   f.moveTo(ordner_('ERLEDIGT_ORDNER_ID'));          // nicht lesbare Dateien nicht endlos wiederholen
   return { ok: true };
+}
+
+/* =========================== Lieferanten (Merkmale zum Wiedererkennen) =========================== */
+function lieferantenListe_() {
+  var liste = zeilenAlle_('lief').filter(function (r) { return r[0]; }).map(function (r) {
+    return { id: String(r[0]), name: String(r[1]), merkmale: String(r[2] || '').split('|').map(function (m) { return m.trim(); }).filter(String) };
+  });
+  liste.sort(function (a, b) { return a.name.localeCompare(b.name, 'de'); });
+  return { lieferanten: liste };
+}
+/** Anlegen/Ändern. Gibt es den Namen schon, werden die Merkmale ergänzt (merge: true). */
+function lieferantSpeichern_(u, req) {
+  var name = String(req.name || '').trim().slice(0, 120);
+  if (!name) throw fehler_('Bitte einen Namen eingeben.', 'EINGABE');
+  var neu = (Array.isArray(req.merkmale) ? req.merkmale : String(req.merkmale || '').split(/[,;|\n]/))
+    .map(function (m) { return String(m).trim().slice(0, 60); }).filter(function (m) { return m.length >= 2; });
+  var sh = blatt_('lief'), jetzt = new Date();
+  var lock = LockService.getScriptLock(); lock.waitLock(30000);
+  try {
+    var z = req.id ? findeZeile_(sh, 1, String(req.id)) : 0;
+    if (!z && req.merge) {
+      var alle = zeilenAlle_('lief');
+      for (var i = 0; i < alle.length; i++) if (String(alle[i][1]).toLowerCase() === name.toLowerCase()) { z = i + 2; break; }
+      if (z) { name = String(sh.getRange(z, 2).getValue()); var alt = String(sh.getRange(z, 3).getValue() || '').split('|').filter(String); neu = alt.concat(neu.filter(function (m) { return alt.map(function (a) { return a.toLowerCase(); }).indexOf(m.toLowerCase()) < 0; })); }
+    }
+    var mm = neu.filter(function (m, i) { return neu.map(function (x) { return x.toLowerCase(); }).indexOf(m.toLowerCase()) === i; }).join('|');
+    if (z) sh.getRange(z, 2, 1, 5).setValues([[name, mm, sh.getRange(z, 4).getValue() || jetzt, jetzt, u.name]]);
+    else sh.appendRow([Utilities.getUuid(), name, mm, jetzt, jetzt, u.name]);
+    SpreadsheetApp.flush();
+    protokoll_(u.login, 'Lieferant gespeichert', name + ' (' + mm + ')');
+  } finally { lock.releaseLock(); }
+  return lieferantenListe_();
+}
+function lieferantLoeschen_(u, req) {
+  var sh = blatt_('lief'), z = findeZeile_(sh, 1, String(req.id || ''));
+  if (!z) throw fehler_('Lieferant nicht gefunden.', 'EINGABE');
+  protokoll_(u.login, 'Lieferant gelöscht', sh.getRange(z, 2).getValue());
+  sh.deleteRow(z); SpreadsheetApp.flush();
+  return lieferantenListe_();
 }
 
 /* =========================== Hilfen =========================== */
