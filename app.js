@@ -1,7 +1,7 @@
 /* Warenfoto & Prüfung – App (Version 2) */
 (function () {
   'use strict';
-  var VERSION = '3.3.0';
+  var VERSION = '3.3.1';
   var API = (window.WF_CONFIG && window.WF_CONFIG.api) || '';
   var FORMATE = ['QRCode', 'MicroQRCode', 'Aztec', 'DataMatrix'];
 
@@ -768,12 +768,30 @@
     return '<b>' + geprueft + '</b> von ' + AZ.pos.length + ' geprüft · ' + mehrzahl(AZ.lps.length, 'offener Zettel', 'offene Zettel');
   }
   function alleZettelPruefen(o) {
-    AZ = { lps: o.lps, pos: o.pos.map(function (x) { return { v: x.v, p: x.p, g: x.g }; }), fertig: {} };
+    AZ = { lps: o.lps, pos: o.pos.map(function (x) { return { v: x.v, p: x.p, g: x.g }; }), geprueft: [] };
     var lief = {}; AZ.lps.forEach(function (l) { lief[l.vorgang] = l.lieferant; });
     AZ.lieferant = lief;
+    azSchleife();
+  }
+  function azSchleife() {
     scanneCode({ schritt: 'Warenprüfung · alle offenen Zettel', text: 'Etikett der Ware scannen', pruefe: partiePruefer(), ergebnisBleibt: true,
-                 fertigText: 'FERTIG', info: azZaehler(), fortlaufend: azCode })
-      .then(function () { lokal.set('offenAlle', null); lpListeOeffnen(); });
+                 fertigText: 'FERTIG – ZUR FOTODOKUMENTATION', info: azZaehler(), fortlaufend: azCode })
+      .then(function (r) {
+        if (r && r.sofortFoto) {          // Einstellung „Sofort nach erfolgreicher Prüfung Foto machen“
+          var it = r.sofortFoto; it.foto = true;
+          setTimeout(function () {
+            dokuStarten([{ partie: it.partie, pruefungId: it.cid, vorgang: it.vorgang, lieferant: it.lieferant }],
+                        { quelle: 'sofort', vorgang: it.vorgang, lieferant: it.lieferant, danach: azSchleife });
+          }, 900);
+          return;
+        }
+        lokal.set('offenAlle', null);
+        if (r && r.fertig) {              // FERTIG – ZUR FOTODOKUMENTATION: alle eben geprüften Partien ohne Foto
+          var items = AZ.geprueft.filter(function (x) { return !x.foto; }).map(function (x) { return { partie: x.partie, pruefungId: x.cid, vorgang: x.vorgang, lieferant: x.lieferant }; });
+          if (items.length) return dokuStarten(items, { quelle: 'lp', direktKamera: A().kameraNachScans, zurueck: lpListeOeffnen });
+        }
+        lpListeOeffnen();
+      });
   }
   function azCode(erg) {
     var partie = PA.normPartie(erg.wert);
@@ -799,8 +817,12 @@
     ton('gut');
     var restLp = AZ.pos.filter(function (x) { return x.v === frei.v && !x.g; }).length;
     var name = esc(AZ.lieferant[frei.v] || frei.v);
-    if (!restLp) kamErgebnis('gruen', 'ZETTEL KOMPLETT ✓', partie, name + ' – alle Partien geprüft.', 2000);
-    else kamErgebnis('gruen', 'PARTIE STIMMT', partie, name + ' · noch ' + restLp + ' offen', 1300);
+    var eintrag = { partie: partie, vorgang: frei.v, lieferant: AZ.lieferant[frei.v] || '', cid: cid };
+    AZ.geprueft.push(eintrag);
+    var sofort = A().sofortFoto;
+    if (!restLp) kamErgebnis('gruen', 'ZETTEL KOMPLETT ✓', partie, name + ' – alle Partien geprüft.', sofort ? 1200 : 2000);
+    else kamErgebnis('gruen', 'PARTIE STIMMT', partie, name + ' · noch ' + restLp + ' offen', sofort ? 900 : 1300);
+    if (sofort && scan) scan.beenden({ sofortFoto: eintrag });
   }
 
   /** Zwei Codes nacheinander scannen (Reihenfolge laut Einstellung). → {ware, zettel} | null | {fertig} | {abbruch2} */
@@ -1076,7 +1098,7 @@
     var einzel = d.opt.quelle === 'einzel';
     $('#fertigTitel').textContent = einzel && d.items[0] ? 'Partie ' + d.items[0].partie + ' abgeschlossen' : d.pausiert ? 'Fotodokumentation pausiert' : 'Fotodokumentation abgeschlossen';
     $('#btnNaechste').innerHTML = '<svg viewBox="0 0 24 24"><path d="M3 7V4h3M18 4h3v3M21 17v3h-3M6 20H3v-3"/><path d="M8 12h8M13 9l3 3-3 3"/></svg>' +
-      (d.opt.vorgang && d.opt.zurueck ? 'Zurück zur Lieferantenprüfung' : d.opt.quelle === 'mehrfach' ? 'Neue Mehrfachprüfung' : 'Nächste Partie prüfen');
+      ((d.opt.vorgang || d.opt.quelle === 'lp') && d.opt.zurueck ? 'Zurück zur Lieferantenprüfung' : d.opt.quelle === 'mehrfach' ? 'Neue Mehrfachprüfung' : 'Nächste Partie prüfen');
     fertigListe();
     zeige('fertig');
   }
@@ -1113,7 +1135,7 @@
   }
   $('#btnNaechste').addEventListener('click', function () {
     var d = doku; doku = null; ablauf = null;
-    if (d && d.opt.vorgang && d.opt.zurueck) return d.opt.zurueck();
+    if (d && (d.opt.vorgang || d.opt.quelle === 'lp') && d.opt.zurueck) return d.opt.zurueck();
     if (d && d.opt.quelle === 'mehrfach') { lokal.set('mehrfach', mNeu()); return mehrfachOeffnen(); }
     pruefungKachel();
   });
@@ -1224,6 +1246,7 @@
         '<div class="lpk-oben"><b>' + esc(x.lieferant) + '</b><span>' + esc(tagDe(x.datum)) + '</span></div>' +
         '<div class="lpk-mitte">' + esc(x.bezeichnung) + ' · <span class="leise">' + esc(x.vorgang) + '</span>' + (x.status === 'abgeschlossen' ? ' <span class="marke gruen">✓ Alles geprüft</span>' : '') + '</div>' +
         '<div class="balken"><i style="width:' + proz + '%"></i></div>' +
+        (x.geprueftVon ? '<div class="lpk-wer">Geprüft von <b>' + esc(x.geprueftVon) + '</b></div>' : '') +
         '<div class="lpk-unten"><span class="t-gruen">✓ ' + x.geprueft + ' / ' + x.erwartet + ' geprüft</span>' + (x.offen ? '<span>' + x.offen + ' offen</span>' : '') + (x.zettel && x.zettel.length ? '<span>📄 Zettel</span>' : '') + '</div>' +
         '<span class="lpk-weg" data-weg="' + esc(x.vorgang) + '" role="button" aria-label="Löschen">' + ICON.muell + '</span></button>';
     }).join('') : '<div class="leer">' + (LP.liste.length ? 'Keine passende Lieferantenprüfung.' : 'Noch keine Lieferantenprüfung angelegt.') + '</div>';

@@ -447,3 +447,5 @@ button.lz-hinweis{display:block;width:100%;text-align:left;font-size:15px}
 .za-seiten img,.za-seiten canvas{max-width:100%;height:auto}
 
 .paar-link{grid-column:1/-1;margin:-4px 0 4px;font-size:15px}
+.lpk-wer{font-size:14px;color:var(--leise,#9aa);margin:2px 0 6px}
+.lpk-wer b{color:inherit}
