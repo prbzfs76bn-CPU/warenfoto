@@ -1,7 +1,7 @@
 /* Warenfoto & Prüfung – App (Version 2) */
 (function () {
   'use strict';
-  var VERSION = '3.2.0';
+  var VERSION = '3.2.1';
   var API = (window.WF_CONFIG && window.WF_CONFIG.api) || '';
   var FORMATE = ['QRCode', 'MicroQRCode', 'Aztec', 'DataMatrix'];
 
@@ -1119,6 +1119,7 @@
   function lpListeOeffnen() {
     LP.vorgang = null; doku = null; ablauf = null; kamera.stopp();
     zeige('lpliste');
+    $('#btnLpMail').hidden = !(Z.einst && Z.einst.mailAdresse);
     lpListeZeichnen();
     eingangPruefen(true);
     api('lpListe').then(function (d) { LP.liste = d.liste; lokal.set('lpListe', d.liste.slice(0, 200)); if (aktuelleSeite === 'lpliste') lpListeZeichnen(); })
@@ -2243,6 +2244,7 @@
   function mailZeichnen() {
     var e = Z.einst || {}, k = e.mailKonto || '';
     $('#eiMail').value = e.mailAdresse || '';
+    if (!k && e.mailAdresse) k = e.mailAdresse.replace(/\+[^@]*@/, '@');
     $('#mailHinweis').innerHTML = k ? 'Die Adresse muss bei <b>' + esc(k) + '</b> ankommen (z. B. <b>' + esc(k.replace('@', '+zettel@')) + '</b>) – oder von einem anderen Postfach dorthin weitergeleitet werden. Mails werden nicht gelöscht, nur mit „Warenfoto-Eingang“ markiert.' : '';
   }
   $('#btnMailSpeichern').addEventListener('click', function () {
@@ -2251,10 +2253,23 @@
       .then(function (d) { Z.einst = d; lokal.set('einst', d); mailZeichnen(); toast(d.mailAdresse ? 'Gespeichert – Mails an ' + d.mailAdresse + ' werden abgeholt.' : 'E-Mail-Abholung ausgeschaltet.'); })
       .catch(function (e) { toast(e.message, true); }).then(function () { b.disabled = false; });
   });
+  $('#btnLpMail').addEventListener('click', function () {
+    var b = this; b.disabled = true; toast('E-Mails werden abgerufen …');
+    api('mailAbrufen', {}, { timeout: 60000 }).then(function (d) {
+      var t = d.neu ? mehrzahl(d.neu, 'Zettel', 'Zettel') + ' aus E-Mails – werden jetzt übernommen.' : 'Keine neuen E-Mails mit Zettel.';
+      if (d.ohneAnhang && d.ohneAnhang.length) t += ' Ohne PDF/Foto: „' + d.ohneAnhang.join('“, „') + '“.';
+      toast(t); eingangPruefen(true);
+    }).catch(function (e) { toast(e.message, true); }).then(function () { b.disabled = false; });
+  });
   $('#btnMailAbruf').addEventListener('click', function () {
     var b = this; b.disabled = true;
     api('mailAbrufen', {}, { timeout: 60000 })
-      .then(function (d) { toast(d.aus ? 'Erst eine Adresse eintragen und speichern.' : d.neu ? mehrzahl(d.neu, 'Zettel', 'Zettel') + ' aus E-Mails im Eingang.' : 'Keine neuen Mails mit Zettel.', !!d.aus); if (d.neu) eingangPruefen(false); })
+      .then(function (d) {
+        if (d.aus) { toast('Erst eine Adresse eintragen und speichern.', true); return; }
+        var t = d.neu ? mehrzahl(d.neu, 'Zettel', 'Zettel') + ' aus E-Mails übernommen – siehe Lieferantenprüfung „Zettel im Eingang“.' : 'Keine neuen Mails an diese Adresse.';
+        if (d.ohneAnhang && d.ohneAnhang.length) t += ' Ohne PDF/Foto: „' + d.ohneAnhang.join('“, „') + '“.';
+        toast(t, !d.neu); if (d.neu) eingangPruefen(false);
+      })
       .catch(function (e) { toast(e.message, true); }).then(function () { b.disabled = false; });
   });
 
