@@ -1,7 +1,7 @@
 /* Warenfoto & Prüfung – App (Version 2) */
 (function () {
   'use strict';
-  var VERSION = '3.3.1';
+  var VERSION = '3.3.2';
   var API = (window.WF_CONFIG && window.WF_CONFIG.api) || '';
   var FORMATE = ['QRCode', 'MicroQRCode', 'Aztec', 'DataMatrix'];
 
@@ -741,11 +741,11 @@
   function reihenfolge() { return A().zettelZuerst ? ['zettel', 'ware'] : ['ware', 'zettel']; }
   function kachelText() {
     var offeneZettel = (LP.liste || []).filter(function (x) { return x.status !== 'abgeschlossen' && x.offen > 0; }).length;
-    $('#btnPaarPruefung').hidden = !offeneZettel;
     $('#kachelPruefText').textContent = offeneZettel ? 'Ware scannen · automatisch gegen ' + mehrzahl(offeneZettel, 'offenen Zettel', 'offene Zettel') + ' prüfen'
       : A().mehrfachscan ? 'Mehrere Artikel nacheinander · Ware ↔ Zettel' : 'Ware ↔ Zettel vergleichen · fotografieren';
   }
-  $('#btnPaarPruefung').addEventListener('click', function () { audioBereit(); if (A().mehrfachscan) mehrfachOeffnen(); else einzelPruefung(); });
+  $('#btnPaarPruefung').addEventListener('click', function () { audioBereit(); einzelPruefung(); });
+  window.__wfTest = { mehrfachOeffnen: mehrfachOeffnen };   // nur für automatische Tests
   function pruefungKachel() {
     audioBereit();
     // Gibt es offene Zettel in der App, wird die Ware automatisch gegen ALLE offenen Zettel geprüft.
@@ -756,11 +756,24 @@
   }
   /* ---------- Warenprüfung gegen alle offenen Zettel ---------- */
   var AZ = null;
-  function alleZettelLaden() {
+  /** Grünes Ergebnis: zeigen, auf welchem offenen Zettel die Partie abgehakt wird (der Server hakt sie beim Speichern ab). */
+  function zettelHakenZeigen(partie) {
+    var el = $('#ergZettel'); el.hidden = true; if (!partie) return;
+    alleZettelLaden(true).then(function (o) {
+      if (!o || $('#ergPartie').textContent !== partie) return;
+      var namen = {};
+      o.pos.forEach(function (x) { if (x.p === partie) o.lps.forEach(function (l) { if (l.vorgang === x.v) namen[l.lieferant || l.vorgang] = true; }); });
+      var n = Object.keys(namen);
+      if (!n.length) return;
+      el.innerHTML = '✓ Abgehakt auf dem Zettel von <b>' + esc(n.join(', ')) + '</b>'; el.hidden = false;
+      lokal.set('offenAlle', null);
+    });
+  }
+  function alleZettelLaden(still) {
     var alt = lokal.get('offenAlle');
     var neu = api('lpOffenAlle', {}, { stumm: true, timeout: 15000 }).then(function (d) { lokal.set('offenAlle', d); return d; });
     if (alt && Date.now() - alt.stand < 120000) { neu.catch(function () {}); return Promise.resolve(alt); }   // ganz frisch: sofort los, im Hintergrund auffrischen
-    toast('Zettel werden geladen …');
+    if (!still) toast('Zettel werden geladen …');
     return neu.catch(function () { return alt || null; });
   }
   function azZaehler() {
@@ -879,6 +892,7 @@
     $('#ergPartie').textContent = gleich ? a.partie : '';
     $('#ergPartie').hidden = !gleich;
     $('#ergVergleich').innerHTML = gleich ? '' : '<span>Ware:</span><b>' + esc(a.ware.wert) + '</b><span>Zettel:</span><b>' + esc(a.zettel.wert) + '</b>';
+    zettelHakenZeigen(gleich ? a.partie : '');
     var auto = A().fotoKameraAuto;
     $('#ergInfo').textContent = gleich ? (auto ? 'Fotodokumentation wird freigegeben …' : 'FOTO HINZUFÜGEN?') : 'Keine Fotodokumentation möglich. Bitte Ware und Zettel prüfen und erneut scannen.';
     var fort = $('#ergFortschritt');

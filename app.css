@@ -446,6 +446,10 @@ button.lz-hinweis{display:block;width:100%;text-align:left;font-size:15px}
 @media screen{#druckBereich{display:none!important}}
 .za-seiten img,.za-seiten canvas{max-width:100%;height:auto}
 
-.paar-link{grid-column:1/-1;margin:-4px 0 4px;font-size:15px}
+.einzel-knopf{grid-column:1/-1;display:flex;align-items:center;gap:14px;justify-content:flex-start;text-align:left;padding:14px 18px}
+.einzel-knopf svg{width:30px;height:30px;flex:none}
+.einzel-knopf span{display:flex;flex-direction:column}
+.einzel-knopf small{font-weight:400;opacity:.75;font-size:14px}
 .lpk-wer{font-size:14px;color:var(--leise,#9aa);margin:2px 0 6px}
 .lpk-wer b{color:inherit}
+.erg-zettel{margin:10px auto 0;font-size:18px;font-weight:600;background:#ffffff26;border-radius:12px;padding:8px 14px;display:inline-block}
