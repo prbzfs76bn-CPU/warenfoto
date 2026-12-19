@@ -11,7 +11,7 @@
  * Alles wird beim ersten Aufruf automatisch eingerichtet.
  */
 
-var VERSION = '3.2.0';
+var VERSION = '3.2.1';
 var SCHEMA = '4';
 var TOKEN_TAGE = 30;            // so lange bleibt man angemeldet
 var TOKEN_TAGE_MERKEN = 180;    // mit „Zugangsdaten merken“
@@ -993,8 +993,8 @@ function eingangListe_() {
   while (it.hasNext()) { var a = it.next(); if (Date.now() - datumMs_(a.getDescription()) > 600000) a.moveTo(ein); }
   it = ein.getFiles();
   while (it.hasNext() && liste.length < 30) {
-    var f = it.next(), mime = f.getMimeType();
-    if (!/pdf|image/i.test(mime)) continue;
+    var f = it.next(), mime = mimeAusName_(f.getName(), f.getMimeType());
+    if (!mime) continue;
     liste.push({ id: f.getId(), name: f.getName(), mime: mime, groesse: f.getSize() });
   }
   return { dateien: liste, url: ein.getUrl(), mail: mail };
@@ -1017,25 +1017,38 @@ function mailAbholen_(sofort) {
   if (!lock.tryLock(10000)) return { neu: 0 };
   try {
     var label = GmailApp.getUserLabelByName(MAIL_LABEL) || GmailApp.createLabel(MAIL_LABEL);
-    var such = '(to:' + adr + ' OR cc:' + adr + ' OR deliveredto:' + adr + ') has:attachment -label:' + MAIL_LABEL.toLowerCase() + ' newer_than:60d';
-    var threads = GmailApp.search(such, 0, 20), ein = ordner_('EINGANG_ORDNER_ID'), neu = 0;
+    var such = '(to:' + adr + ' OR cc:' + adr + ' OR deliveredto:' + adr + ') -label:' + MAIL_LABEL.toLowerCase() + ' newer_than:60d';
+    var threads = GmailApp.search(such, 0, 20), ein = ordner_('EINGANG_ORDNER_ID'), neu = 0, mails = 0, ohne = [];
     threads.forEach(function (t) {
       t.getMessages().forEach(function (m) {
-        m.getAttachments({ includeInlineImages: false }).forEach(function (a) {
-          var typ = String(a.getContentType() || ''), name = String(a.getName() || 'Anhang');
-          var ok = /pdf|image\/(jpe?g|png|webp)/i.test(typ) || /\.(pdf|jpe?g|png)$/i.test(name);
-          if (!ok || a.getSize() > 25 * 1024 * 1024) return;
-          var f = ein.createFile(a.copyBlob());
-          f.setName(name);
+        mails++;
+        var vorher = neu;
+        // inline=true: Fotos, die das iPhone in den Mailtext setzt, sind „eingebettet“, nicht angehängt
+        m.getAttachments({ includeInlineImages: true }).forEach(function (a) {
+          var name = String(a.getName() || 'Anhang'), mime = mimeAusName_(name, a.getContentType());
+          if (!mime || a.getSize() > 25 * 1024 * 1024) return;
+          if (/^image/.test(mime) && a.getSize() < 30 * 1024) return;          // Logos/Signaturbilder
+          if (!/\.(pdf|jpe?g|png|webp)$/i.test(name)) name += mime === 'application/pdf' ? '.pdf' : '.jpg';
+          var f = ein.createFile(a.copyBlob().setContentType(mime).setName(name));
           f.setDescription('E-Mail von ' + m.getFrom() + ' – ' + m.getSubject());
           neu++;
         });
+        if (neu === vorher) ohne.push(String(m.getSubject() || '(ohne Betreff)').slice(0, 60));
       });
       t.addLabel(label);
     });
     if (neu) protokoll_('E-Mail', 'Zettel per E-Mail', neu + ' Datei(en) an ' + adr);
-    return { neu: neu };
+    return { neu: neu, mails: mails, ohneAnhang: ohne };
   } finally { lock.releaseLock(); }
+}
+/** Dateityp aus Name/Typ bestimmen – viele Mail-Programme schicken PDFs als „application/octet-stream“. */
+function mimeAusName_(name, typ) {
+  typ = String(typ || '').toLowerCase(); name = String(name || '').toLowerCase();
+  if (/pdf/.test(typ) || /\.pdf$/.test(name)) return 'application/pdf';
+  if (/png/.test(typ) || /\.png$/.test(name)) return 'image/png';
+  if (/webp/.test(typ) || /\.webp$/.test(name)) return 'image/webp';
+  if (/jpe?g/.test(typ) || /\.jpe?g$/.test(name)) return 'image/jpeg';
+  return '';
 }
 /** Einmal im Editor ausführen, um den Gmail-Zugriff zu erlauben. Ändert nichts. */
 function mailZugriffErlauben() {
@@ -1050,7 +1063,7 @@ function eingangNehmen_(u, req) {
     if (f.getSize() > 25 * 1024 * 1024) throw fehler_('Datei ist zu groß (über 25 MB): ' + f.getName(), 'EINGABE');
     f.setDescription(new Date().toISOString());
     f.moveTo(ordner_('ARBEIT_ORDNER_ID'));
-    return { name: f.getName(), mime: f.getMimeType(), daten: Utilities.base64Encode(f.getBlob().getBytes()) };
+    return { name: f.getName(), mime: mimeAusName_(f.getName(), f.getMimeType()) || f.getMimeType(), daten: Utilities.base64Encode(f.getBlob().getBytes()) };
   } finally { lock.releaseLock(); }
 }
 function eingangErledigt_(u, req) {
