@@ -11,7 +11,7 @@
  * Alles wird beim ersten Aufruf automatisch eingerichtet.
  */
 
-var VERSION = '3.3.0';
+var VERSION = '3.3.1';
 var SCHEMA = '4';
 var TOKEN_TAGE = 30;            // so lange bleibt man angemeldet
 var TOKEN_TAGE_MERKEN = 180;    // mit „Zugangsdaten merken“
@@ -708,8 +708,10 @@ function lpListe_() {
   zeilenAlle_('pruefungen').forEach(function (r) { var v = String(r[R.vorgang - 1] || ''); if (v && r[R.ergebnis - 1] === 'NICHT_IN_LISTE') abw[v] = (abw[v] || 0) + 1; });
   var liste = zeilenAlle_('lp').filter(function (r) { return r[L.vorgang - 1]; }).map(function (r) {
     var o = lpObjekt_(r);
-    var z = zaehler_(positionen_(o.vorgang, proVorgang[o.vorgang] || []));
+    var pos = positionen_(o.vorgang, proVorgang[o.vorgang] || []), z = zaehler_(pos), wer = {};
     o.erwartet = z.erwartet; o.geprueft = z.geprueft; o.offen = z.offen; o.abweichungen = abw[o.vorgang] || 0;
+    pos.forEach(function (p) { if (p.geprueft && p.gepruefVon) wer[p.gepruefVon] = true; });
+    o.geprueftVon = Object.keys(wer).join(', ');
     return o;
   });
   liste.sort(function (a, b) { return (b.datum + b.angelegt).localeCompare(a.datum + a.angelegt); });
