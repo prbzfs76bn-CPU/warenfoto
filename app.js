@@ -1,7 +1,7 @@
 /* Warenfoto & Prüfung – App (Version 2) */
 (function () {
   'use strict';
-  var VERSION = '3.2.1';
+  var VERSION = '3.3.0';
   var API = (window.WF_CONFIG && window.WF_CONFIG.api) || '';
   var FORMATE = ['QRCode', 'MicroQRCode', 'Aztec', 'DataMatrix'];
 
@@ -224,10 +224,11 @@
     Z.einst = d.einstellungen; lokal.set('einst', d.einstellungen);
     document.body.classList.toggle('admin', Z.benutzer.rolle === 'Administrator');
     $('#startBenutzer').textContent = Z.benutzer.name + (Z.benutzer.rolle === 'Administrator' ? ' · Administrator' : '');
-    $('#kachelPruefText').textContent = A().mehrfachscan ? 'Mehrere Artikel nacheinander · Ware ↔ Zettel' : 'Ware ↔ Zettel vergleichen · fotografieren';
+    kachelText();
+    api('lpListe', {}, { stumm: true }).then(function (d) { LP.liste = d.liste; lokal.set('lpListe', d.liste.slice(0, 200)); kachelText(); }).catch(function () {});
     if (aktuelleSeite === 'laden' || aktuelleSeite === 'login') startseite(); else startHinweise();
     warteschlange.anstossen();
-    lieferantenLaden().then(function () { eingangPruefen(false); geoeffneteDateien(); setTimeout(function () { nachZuordnen(false); }, 3000); });
+    lieferantenLaden().then(function () { eingangPruefen(false); geoeffneteDateien(); setTimeout(function () { nachZuordnen(false); }, 3000); setTimeout(function () { pdfjs().catch(function () {}); }, 5000); });
   }
 
   /* ================= Startseite ================= */
@@ -624,8 +625,19 @@
           daten = scanCtx.getImageData(0, 0, scanCanvas.width, scanCanvas.height);
         } else daten = bildDatenAusQuelle(video, w, h, 1280);
         leseCodes(daten, false).then(function (r) {
-          if (!s.aktiv || s.pause) return;
-          if (r.length) s.treffer(r[0].text, r[0].format);
+          if (!s.aktiv || s.pause || !r.length) return;
+          // Mehrere Codes im Bild (z. B. QR-Code oder Zettel daneben): den nehmen, der passt.
+          // Codes ohne Partienummer stoppen die Kamera nicht – nur ein kurzer Hinweis, wenn nichts Passendes kommt.
+          var gut = null;
+          for (var i = 0; i < r.length && !gut; i++) { var pp = opt.pruefe(r[i].text); if (pp.ok || pp.hinweis) gut = r[i]; }
+          if (gut) { s.fremd = null; s.treffer(gut.text, gut.format); return; }
+          var jetzt = Date.now();
+          if (!s.fremd || s.fremd.text !== r[0].text) s.fremd = { text: r[0].text, seit: jetzt };
+          else if (jetzt - s.fremd.seit > 1500 && $('#kamMeldung').hidden) {
+            meldung('<div>Dieser Code enthält keine Partienummer – bitte den Partie-Code auf dem Etikett scannen.</div><pre>' + esc(String(r[0].text).slice(0, 300)) + '</pre>');
+            setTimeout(function () { if (s.aktiv && !s.pause) $('#kamMeldung').hidden = true; }, 2500);
+            s.fremd.seit = jetzt + 3000;
+          }
         }).catch(function () {}).then(function () { setTimeout(schleife, 60); });
       })();
     });
@@ -727,7 +739,69 @@
   var SCHRITT = { ware: { name: 'Ware', text: 'Code auf der Ware scannen', der: 'der Ware', auf: 'auf der Ware', die: 'die Ware' },
                   zettel: { name: 'Zettel', text: 'Code auf dem Wareneingabezettel scannen', der: 'vom Zettel', auf: 'auf dem Wareneingabezettel', die: 'der Zettel' } };
   function reihenfolge() { return A().zettelZuerst ? ['zettel', 'ware'] : ['ware', 'zettel']; }
-  function pruefungKachel() { if (A().mehrfachscan) mehrfachOeffnen(); else einzelPruefung(); }
+  function kachelText() {
+    var offeneZettel = (LP.liste || []).filter(function (x) { return x.status !== 'abgeschlossen' && x.offen > 0; }).length;
+    $('#btnPaarPruefung').hidden = !offeneZettel;
+    $('#kachelPruefText').textContent = offeneZettel ? 'Ware scannen · automatisch gegen ' + mehrzahl(offeneZettel, 'offenen Zettel', 'offene Zettel') + ' prüfen'
+      : A().mehrfachscan ? 'Mehrere Artikel nacheinander · Ware ↔ Zettel' : 'Ware ↔ Zettel vergleichen · fotografieren';
+  }
+  $('#btnPaarPruefung').addEventListener('click', function () { audioBereit(); if (A().mehrfachscan) mehrfachOeffnen(); else einzelPruefung(); });
+  function pruefungKachel() {
+    audioBereit();
+    // Gibt es offene Zettel in der App, wird die Ware automatisch gegen ALLE offenen Zettel geprüft.
+    alleZettelLaden().then(function (o) {
+      if (o && o.pos.some(function (x) { return !x.g; })) alleZettelPruefen(o);
+      else if (A().mehrfachscan) mehrfachOeffnen(); else einzelPruefung();
+    });
+  }
+  /* ---------- Warenprüfung gegen alle offenen Zettel ---------- */
+  var AZ = null;
+  function alleZettelLaden() {
+    var alt = lokal.get('offenAlle');
+    var neu = api('lpOffenAlle', {}, { stumm: true, timeout: 15000 }).then(function (d) { lokal.set('offenAlle', d); return d; });
+    if (alt && Date.now() - alt.stand < 120000) { neu.catch(function () {}); return Promise.resolve(alt); }   // ganz frisch: sofort los, im Hintergrund auffrischen
+    toast('Zettel werden geladen …');
+    return neu.catch(function () { return alt || null; });
+  }
+  function azZaehler() {
+    var offen = AZ.pos.filter(function (x) { return !x.g; }).length, geprueft = AZ.pos.length - offen;
+    return '<b>' + geprueft + '</b> von ' + AZ.pos.length + ' geprüft · ' + mehrzahl(AZ.lps.length, 'offener Zettel', 'offene Zettel');
+  }
+  function alleZettelPruefen(o) {
+    AZ = { lps: o.lps, pos: o.pos.map(function (x) { return { v: x.v, p: x.p, g: x.g }; }), fertig: {} };
+    var lief = {}; AZ.lps.forEach(function (l) { lief[l.vorgang] = l.lieferant; });
+    AZ.lieferant = lief;
+    scanneCode({ schritt: 'Warenprüfung · alle offenen Zettel', text: 'Etikett der Ware scannen', pruefe: partiePruefer(), ergebnisBleibt: true,
+                 fertigText: 'FERTIG', info: azZaehler(), fortlaufend: azCode })
+      .then(function () { lokal.set('offenAlle', null); lpListeOeffnen(); });
+  }
+  function azCode(erg) {
+    var partie = PA.normPartie(erg.wert);
+    var treffer = AZ.pos.filter(function (x) { return x.p === partie; });
+    var frei = treffer.filter(function (x) { return !x.g; })[0];
+    if (!treffer.length) {
+      ton('schlecht');
+      kamErgebnis('rot', 'PARTIE STIMMT NICHT', partie, 'Steht auf keinem offenen Wareneingabezettel.');
+      return;
+    }
+    if (!frei) {
+      ton('gut');
+      kamErgebnis('gruen', 'PARTIE STIMMT', partie, 'Schon geprüft (' + esc(AZ.lieferant[treffer[0].v] || '') + ') – zählt nicht doppelt.', 1500);
+      return;
+    }
+    // alle Vorkommen dieser Partie im selben Zettel als geprüft merken
+    AZ.pos.forEach(function (x) { if (x.v === frei.v && x.p === partie) x.g = 1; });
+    var cid = uuid();
+    warteschlange.hinzufuegen({ typ: 'lpware', clientId: cid, erstellt: Date.now(), lokal: 'gruen',
+      daten: { vorgang: frei.v, clientId: cid, partie: partie, code: (erg.manuell ? '[manuell] ' : '') + erg.text, zeit: new Date().toISOString() } });
+    zaehlerPlus();
+    scanInfo(azZaehler());
+    ton('gut');
+    var restLp = AZ.pos.filter(function (x) { return x.v === frei.v && !x.g; }).length;
+    var name = esc(AZ.lieferant[frei.v] || frei.v);
+    if (!restLp) kamErgebnis('gruen', 'ZETTEL KOMPLETT ✓', partie, name + ' – alle Partien geprüft.', 2000);
+    else kamErgebnis('gruen', 'PARTIE STIMMT', partie, name + ' · noch ' + restLp + ' offen', 1300);
+  }
 
   /** Zwei Codes nacheinander scannen (Reihenfolge laut Einstellung). → {ware, zettel} | null | {fertig} | {abbruch2} */
   function paarScannen(opt) {
@@ -739,9 +813,9 @@
       if (!a || a.fertig) return a;
       return scanneCode({
         schritt: (opt.vorne || '') + 'Schritt 2 von 2 · ' + SCHRITT[r[1]].name, text: SCHRITT[r[1]].text, erste: '✓ ' + SCHRITT[r[0]].name + ': ' + a.wert, info: opt.info,
-        pruefe: partiePruefer(function (text, res) {
-          if (text === a.text && !a.manuell) return { hinweis: 'Das ist noch der Code ' + SCHRITT[r[0]].der + '. Bitte jetzt den Code ' + SCHRITT[r[1]].auf + ' scannen.', trotzdem: 'Es ist wirklich ' + SCHRITT[r[1]].die + ' – übernehmen', wert: res.pa };
-        })
+        // Etikett und Zettel tragen oft genau denselben Code → das ist richtig, kein Fehler.
+        // Dass die Kamera den ersten Code nicht sofort nochmal liest, regelt die Kamera-Sperre (Code muss erst aus dem Bild).
+        pruefe: partiePruefer()
       }).then(function (b) {
         if (!b) return { abbruch2: true };
         if (b.fertig) return b;
@@ -830,12 +904,14 @@
   function mehrfachZeichnen(m) {
     var z = mZaehler(m);
     $('#mfSofort').checked = !!m.sofort;
-    $('#mfZahlen').innerHTML = '<div class="zahl"><b class="t-gruen">' + z.gruen + '</b><small>Geprüft ✓</small></div><div class="zahl"><b class="t-rot">' + z.rot + '</b><small>Falsch ✗</small></div>' +
+    $('#mfZahlen').className = 'zahlen zahlen3';
+    $('#mfZahlen').innerHTML = '<div class="zahl"><b class="t-gruen">' + z.gruen + '</b><small>Geprüft ✓</small></div>' +
       '<div class="zahl"><b>' + z.foto + '</b><small>Mit Foto</small></div><div class="zahl"><b>' + z.offen + '</b><small>Foto offen</small></div>';
     $('#btnMfFertig').disabled = !z.gruen;
     $('#btnMfLeeren').hidden = !m.items.length;
-    $('#mfListe').innerHTML = m.items.length ? m.items.slice().reverse().map(function (x, i) {
-      var nr = m.items.length - i;
+    var sichtbar = m.items.filter(function (x) { return x.art !== 'rot'; });   // falsche Scans werden nur kurz rot angezeigt, nicht aufgelistet
+    $('#mfListe').innerHTML = sichtbar.length ? sichtbar.slice().reverse().map(function (x, i) {
+      var nr = sichtbar.length - i;
       var st = x.art === 'gruen' ? (x.dokumentiert ? '<span class="status ok">✓ ' + (x.fotos ? mehrzahl(x.fotos, 'Foto', 'Fotos') : 'ohne Foto') + '</span>' : '<span class="status ok">✓ geprüft</span>')
         : x.art === 'gelb' ? '<span class="status wartet">doppelt</span>' : '<span class="status fehler">✗ stimmt nicht</span>';
       return '<li class="pl-zeile ' + x.art + '"><span class="pl-nr">' + nr + '</span><span class="pl-text"><b>' + esc(x.art === 'rot' ? x.paWare + ' ≠ ' + x.paZettel : x.partie) + '</b><small>' + uhrzeit(x.zeit) + (x.art === 'rot' ? ' · Ware ' + esc(x.paWare) + ', Zettel ' + esc(x.paZettel) : '') + '</small></span>' + st +
@@ -850,7 +926,7 @@
       if (!j) return;
       m.items = m.items.filter(function (i) { return i.id !== x.id; }); lokal.set('mehrfach', m); mehrfachZeichnen(m);
       // auch im Prüfprotokoll löschen (falls schon gesendet) bzw. aus der Warteschlange nehmen
-      warteschlange.entfernen(x.pruefungId).catch(function () {}).then(function () { api('pruefungLoeschen', { id: x.pruefungId }).catch(function () {}); });
+      warteschlange.entfernen(x.pruefungId).catch(function () {}).then(function () { api('pruefungLoeschen', { id: x.pruefungId }).then(function () { lokal.set('offenAlle', null); }).catch(function () {}); });
       toast('Gelöscht.');
     });
   });
@@ -858,8 +934,13 @@
   $('#btnMfScan').addEventListener('click', function () { audioBereit(); mehrfachSchleife(); });
   $('#btnMfFertig').addEventListener('click', function () { mehrfachFertig(); });
   $('#btnMfLeeren').addEventListener('click', function () {
-    frage('Prüfliste leeren?', 'Die Prüfungen bleiben zentral gespeichert. Nur die Liste auf diesem Gerät wird geleert.', 'Leeren').then(function (j) {
-      if (!j) return; lokal.set('mehrfach', mNeu()); mehrfachZeichnen(M());
+    frage('Ganze Prüfliste löschen?', 'Alle Prüfungen dieser Liste werden gelöscht. Abgehakte Partien sind in den Lieferantenprüfungen danach wieder offen.', 'Alles löschen').then(function (j) {
+      if (!j) return;
+      var ids = (M() ? M().items : []).map(function (x) { return x.pruefungId; }).filter(Boolean);
+      lokal.set('mehrfach', mNeu()); mehrfachZeichnen(M());
+      Promise.all(ids.map(function (i) { return warteschlange.entfernen(i).catch(function () {}); })).then(function () {
+        if (ids.length) api('pruefungLoeschen', { ids: ids }).then(function () { lokal.set('offenAlle', null); toast('Prüfliste gelöscht.'); }).catch(function (e) { toast(e.message, true); });
+      });
     });
   });
   function mehrfachScannen(text) { audioBereit(); mehrfachSchleife(text); }
@@ -1122,7 +1203,7 @@
     $('#btnLpMail').hidden = !(Z.einst && Z.einst.mailAdresse);
     lpListeZeichnen();
     eingangPruefen(true);
-    api('lpListe').then(function (d) { LP.liste = d.liste; lokal.set('lpListe', d.liste.slice(0, 200)); if (aktuelleSeite === 'lpliste') lpListeZeichnen(); })
+    api('lpListe').then(function (d) { LP.liste = d.liste; lokal.set('lpListe', d.liste.slice(0, 200)); kachelText(); if (aktuelleSeite === 'lpliste') lpListeZeichnen(); })
       .catch(function (e) { if (aktuelleSeite === 'lpliste' && !LP.liste.length) $('#lpListe').innerHTML = '<div class="leer">' + esc(e.message) + '</div>'; });
   }
   function lpGefiltert() {
@@ -1141,9 +1222,9 @@
       var proz = x.erwartet ? Math.round(100 * x.geprueft / x.erwartet) : 0;
       return '<button class="lp-karte' + (x.status === 'abgeschlossen' ? ' zu' : '') + '" data-v="' + esc(x.vorgang) + '">' +
         '<div class="lpk-oben"><b>' + esc(x.lieferant) + '</b><span>' + esc(tagDe(x.datum)) + '</span></div>' +
-        '<div class="lpk-mitte">' + esc(x.bezeichnung) + ' · <span class="leise">' + esc(x.vorgang) + '</span>' + (x.status === 'abgeschlossen' ? ' <span class="marke">abgeschlossen</span>' : '') + '</div>' +
+        '<div class="lpk-mitte">' + esc(x.bezeichnung) + ' · <span class="leise">' + esc(x.vorgang) + '</span>' + (x.status === 'abgeschlossen' ? ' <span class="marke gruen">✓ Alles geprüft</span>' : '') + '</div>' +
         '<div class="balken"><i style="width:' + proz + '%"></i></div>' +
-        '<div class="lpk-unten"><span class="t-gruen">✓ ' + x.geprueft + ' / ' + x.erwartet + ' geprüft</span>' + (x.offen ? '<span>' + x.offen + ' offen</span>' : '') + (x.abweichungen ? '<span class="t-rot">✗ ' + x.abweichungen + ' falsch</span>' : '') + (x.zettel && x.zettel.length ? '<span>📄 Zettel</span>' : '') + '</div>' +
+        '<div class="lpk-unten"><span class="t-gruen">✓ ' + x.geprueft + ' / ' + x.erwartet + ' geprüft</span>' + (x.offen ? '<span>' + x.offen + ' offen</span>' : '') + (x.zettel && x.zettel.length ? '<span>📄 Zettel</span>' : '') + '</div>' +
         '<span class="lpk-weg" data-weg="' + esc(x.vorgang) + '" role="button" aria-label="Löschen">' + ICON.muell + '</span></button>';
     }).join('') : '<div class="leer">' + (LP.liste.length ? 'Keine passende Lieferantenprüfung.' : 'Noch keine Lieferantenprüfung angelegt.') + '</div>';
     $$('#lpListe .lp-karte').forEach(function (b) {
@@ -1230,6 +1311,7 @@
     lpFotosZeichnen();
     lpAktualisieren();
     lpFotosLaden();
+    zettelVorladen(LP.daten && LP.daten.lp);
     clearInterval(LP.timer);
     LP.timer = setInterval(function () {
       if (['lp', 'lpzettel'].indexOf(aktuelleSeite) < 0 && !(aktuelleSeite === 'kamera' && LP.wareAktiv)) { clearInterval(LP.timer); return; }
@@ -1292,14 +1374,16 @@
     $$('#lpKopf [data-zettel]').forEach(function (b) { b.onclick = function () { zettelAnsehen(lp.zettel[+b.dataset.zettel], lp); }; });
     var alles = z.erwartet && !z.offen;
     $('#lpFertig').hidden = !alles;
-    $('#lpFertig').innerHTML = alles ? '<b>✓ ALLES GEPRÜFT</b>' + mehrzahl(z.erwartet, 'Partie', 'Partien') + ' stimmen' + (z.falsch ? ' · ' + z.falsch + ' falsche Scans' : '') : '';
+    $('#lpFertig').innerHTML = alles ? '<b>✓ ALLES GEPRÜFT</b>' + mehrzahl(z.erwartet, 'Partie', 'Partien') + ' stimmen' : '';
     $('#lpZahlen').innerHTML = '<div class="zahl"><b>' + z.erwartet + '</b><small>Erwartet</small></div><div class="zahl"><b class="t-gruen">' + z.geprueft + '</b><small>Geprüft ✓</small></div>' +
-      '<div class="zahl"><b>' + z.offen + '</b><small>Noch offen</small></div><div class="zahl"><b class="t-rot">' + z.falsch + '</b><small>Falsch ✗</small></div>';
+      '<div class="zahl"><b>' + z.offen + '</b><small>Noch offen</small></div>';
+    $('#lpZahlen').className = 'zahlen zahlen3';
     $('#lpBalken').style.width = (z.erwartet ? Math.round(100 * z.geprueft / z.erwartet) : 0) + '%';
     $('#btnLpDoku').hidden = !z.ohneFoto;
     $('#btnLpDoku').innerHTML = ICON.kamera + 'Fotodokumentation · ' + mehrzahl(z.ohneFoto, 'Partie', 'Partien') + ' ohne Foto';
     var gefunden = v.pos.filter(function (p) { return !p.doppelt && p.geprueft; }), fehlend = v.pos.filter(function (p) { return !p.doppelt && !p.geprueft; });
-    var tabs = { liste: 'Scanliste (' + v.pos.length + ')', fehlend: 'Fehlend (' + fehlend.length + ')', gefunden: 'Gefunden (' + gefunden.length + ')', falsch: 'Falsch (' + v.abw.length + ')' };
+    if (LP.tab === 'falsch') LP.tab = 'liste';
+    var tabs = { liste: 'Scanliste (' + v.pos.length + ')', fehlend: 'Fehlend (' + fehlend.length + ')', gefunden: 'Gefunden (' + gefunden.length + ')' };
     $('#lpTabs').innerHTML = Object.keys(tabs).map(function (k) { return '<button data-t="' + k + '" class="' + (LP.tab === k ? 'an' : '') + '">' + tabs[k] + '</button>'; }).join('');
     $$('#lpTabs button').forEach(function (b) { b.onclick = function () { LP.tab = b.dataset.t; lpZeichnen(); }; });
     var html;
@@ -1388,12 +1472,32 @@
 
   /* ---------- Zettel ansehen (Foto oder PDF) ---------- */
   var zaLauf = 0, zaAktuell = null;
+  /** Zettel-Dateien ändern sich nie → einmal laden, danach sofort aus dem Speicher des Geräts. */
+  var zettelSpeicher = {};
+  function zettelHolen(id) {
+    if (zettelSpeicher[id]) return zettelSpeicher[id];
+    var schluessel = './__zettel/' + id;
+    var p = (window.caches ? caches.open('warenfoto-zettel').then(function (c) { return c.match(schluessel); }).then(function (r) { return r ? r.json() : null; }).catch(function () { return null; }) : Promise.resolve(null))
+      .then(function (d) {
+        if (d) return d;
+        return api('zettelLaden', { id: id }, { timeout: 120000 }).then(function (d2) {
+          if (window.caches) caches.open('warenfoto-zettel').then(function (c) { return c.put(schluessel, new Response(JSON.stringify(d2), { headers: { 'Content-Type': 'application/json' } })); }).catch(function () {});
+          return d2;
+        });
+      });
+    zettelSpeicher[id] = p;
+    p.catch(function () { delete zettelSpeicher[id]; });
+    return p;
+  }
+  function zettelVorladen(lp) {
+    if (lp && lp.zettel && lp.zettel.length) setTimeout(function () { zettelHolen(lp.zettel[0].id).catch(function () {}); }, 1500);
+  }
   function zettelAnsehen(z, lp) {
     var lauf = ++zaLauf; zaAktuell = { z: z, lp: lp };
     $('#zettelAnsicht').hidden = false; verlaufPush();
     $('#zaInfo').textContent = (lp.lieferant || '') + ' · ' + tagDe(lp.datum);
     $('#zaSeiten').innerHTML = '<div class="spinner" style="margin:40px auto"></div>';
-    api('zettelLaden', { id: z.id }, { timeout: 120000 }).then(function (d) {
+    zettelHolen(z.id).then(function (d) {
       if (lauf !== zaLauf || $('#zettelAnsicht').hidden) return;      // inzwischen geschlossen
       var el = $('#zaSeiten');
       if (!/pdf/i.test(d.mime)) { el.innerHTML = '<img src="data:' + d.mime + ';base64,' + d.daten + '" alt="Zettel">'; return; }
@@ -1404,7 +1508,8 @@
         for (var i = 1; i <= Math.min(doc.numPages, 20); i++) (function (nr) {
           k = k.then(function () { if (lauf !== zaLauf) return null; return doc.getPage(nr); }).then(function (seite) {
             if (!seite || lauf !== zaLauf) return;
-            var v = seite.getViewport({ scale: Math.min(2.5, 1800 / seite.getViewport({ scale: 1 }).width) });
+            var ziel = Math.min(1600, Math.max(1000, window.innerWidth * (window.devicePixelRatio || 1)));
+            var v = seite.getViewport({ scale: Math.min(2.5, ziel / seite.getViewport({ scale: 1 }).width) });
             var c = document.createElement('canvas'); c.width = v.width; c.height = v.height; el.appendChild(c);
             return seite.render({ canvasContext: c.getContext('2d'), viewport: v }).promise;
           });
@@ -1421,6 +1526,21 @@
     zettelAnsichtZu();
     if (verlaufTief > 0) { popIgnorieren++; verlaufTief--; history.back(); }
   }
+  $('#zaDruck').addEventListener('click', function () {
+    var seiten = $$('#zaSeiten canvas, #zaSeiten img');
+    if (!seiten.length) { toast('Zettel lädt noch …'); return; }
+    var d = $('#druckBereich');
+    d.innerHTML = seiten.map(function (x) {
+      return '<img src="' + (x.tagName === 'CANVAS' ? x.toDataURL('image/jpeg', 0.92) : x.src) + '" alt="">';
+    }).join('');
+    d.hidden = false;
+    var bilder = $$('img', d), fertig = 0;
+    function los() { setTimeout(function () { window.print(); setTimeout(druckAufraeumen, 60000); }, 50); }
+    bilder.forEach(function (b) { if (b.complete) fertig++; else b.onload = b.onerror = function () { if (++fertig === bilder.length) los(); }; });
+    if (fertig === bilder.length) los();
+  });
+  function druckAufraeumen() { var d = $('#druckBereich'); d.hidden = true; d.innerHTML = ''; }
+  window.addEventListener('afterprint', druckAufraeumen);
   $('#zaWeg').addEventListener('click', function () {
     var a = zaAktuell; if (!a) return;
     frage('Zettel löschen?', 'Der Zettel wird aus dieser Lieferantenprüfung gelöscht. Die gescannten Codes und Fotos bleiben.', 'Löschen').then(function (ja) {
@@ -1510,7 +1630,7 @@
   /* PDF lesen (pdf.js, nur bei Bedarf geladen): jede Seite als Bild → alle Codes, jeder genau einmal */
   var pdfjsBereit = null;
   function pdfjs() {
-    if (!pdfjsBereit) pdfjsBereit = import('./pdf.min.mjs?v=4.10.38').then(function (m) { m.GlobalWorkerOptions.workerSrc = 'pdf.worker.min.mjs?v=4.10.38'; return m; });
+    if (!pdfjsBereit) pdfjsBereit = import('./pdf.min.mjs?v=4.10.38').then(function (m) { m.GlobalWorkerOptions.workerSrc = 'pdf.worker.min.mjs?v=4.10.38'; return m; }).catch(function (e) { pdfjsBereit = null; throw e; });
     return pdfjsBereit;
   }
   function istPdf(datei) { return /pdf/i.test(datei.type || '') || /\.pdf$/i.test(datei.name || ''); }
@@ -1584,7 +1704,7 @@
       if (laut && offen.length) toast(mehrzahl(offen.length, 'Zettel', 'Zettel') + ' ohne Lieferant werden geprüft …');
       var k = Promise.resolve();
       offen.forEach(function (lp) {
-        k = k.then(function () { return api('zettelLaden', { id: lp.zettel[0].id }, { stumm: true, timeout: 120000 }); }).then(function (z) {
+        k = k.then(function () { return zettelHolen(lp.zettel[0].id); }).then(function (z) {
           var bytes = Uint8Array.from(atob(z.daten), function (c) { return c.charCodeAt(0); });
           if (/pdf/i.test(z.mime)) return pdfText(bytes);
           return textAusFoto(new File([bytes], z.name || 'zettel.jpg', { type: z.mime }));
@@ -2311,7 +2431,7 @@
     c.addEventListener('change', function () {
       var neu = {}; $$('[data-a]').forEach(function (x) { neu[x.dataset.a] = x.checked; });
       api('einstellungenSpeichern', { einstellungen: { ablauf: neu } })
-        .then(function (d) { Z.einst = d; lokal.set('einst', d); toast('Gespeichert – gilt für alle Geräte.'); $('#kachelPruefText').textContent = A().mehrfachscan ? 'Mehrere Artikel nacheinander · Ware ↔ Zettel' : 'Ware ↔ Zettel vergleichen · fotografieren'; })
+        .then(function (d) { Z.einst = d; lokal.set('einst', d); toast('Gespeichert – gilt für alle Geräte.'); kachelText(); })
         .catch(function (err) { c.checked = !c.checked; toast(err.message, true); });
     });
   });

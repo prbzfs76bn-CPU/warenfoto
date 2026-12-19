@@ -322,7 +322,9 @@ body:not(.admin) .kachel[data-ziel=einstellungen]{grid-column:1/-1;min-height:11
 .lp-filterzeile input{margin:0;flex:1}
 .lp-filterzeile .segment{margin:0;flex:none;width:170px}
 .lp-karte{display:block;width:100%;text-align:left;background:var(--flaeche);border-radius:16px;padding:14px 16px;border:1px solid #ffffff0d}
-.lp-karte.zu{opacity:.6}
+.lp-karte.zu{background:#1f8a4c2e;border-color:#2fbf6a88}
+.marke.gruen{background:#2fbf6a;color:#06210f;font-weight:700}
+.zahlen3{grid-template-columns:repeat(3,1fr)!important}
 .lpk-oben{display:flex;justify-content:space-between;align-items:flex-start;gap:10px}
 .lpk-oben b{font-size:19px}.lpk-oben>span{color:var(--leise);font-weight:700;white-space:nowrap}
 .lpk-mitte{margin-top:2px;font-size:15px}
@@ -432,3 +434,16 @@ body:not(.touch) #btnLpDatei{background:var(--akzent);color:#06231f}
 .lief-text i{font-style:normal;font-size:13px;font-weight:700;background:var(--bg2);color:var(--akzent);padding:3px 9px;border-radius:999px}
 button.lz-hinweis{display:block;width:100%;text-align:left;font-size:15px}
 .za-knoepfe .btn-gefahr{background:#b81f1f;color:#fff}
+
+/* Zettel drucken: nur die Zettelseiten */
+@media print{
+  body>*:not(#druckBereich){display:none!important}
+  #druckBereich{display:block!important;background:#fff}
+  #druckBereich img{display:block;width:100%;height:auto;page-break-after:always;break-after:page}
+  #druckBereich img:last-child{page-break-after:auto;break-after:auto}
+  @page{margin:8mm}
+}
+@media screen{#druckBereich{display:none!important}}
+.za-seiten img,.za-seiten canvas{max-width:100%;height:auto}
+
+.paar-link{grid-column:1/-1;margin:-4px 0 4px;font-size:15px}

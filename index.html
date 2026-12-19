@@ -66,6 +66,7 @@
         <svg viewBox="0 0 24 24"><path d="M3 7V4h3M18 4h3v3M21 17v3h-3M6 20H3v-3"/><path d="M7 8h2v2H7zM11 8h2M15 8h2v2M7 12h4M13 12v4M7 16h2M15 14h2v2"/></svg>
         <span class="kachel-text"><b>Warenprüfung</b><small id="kachelPruefText">Ware ↔ Zettel vergleichen · fotografieren</small></span>
       </button>
+      <button class="btn btn-link paar-link" id="btnPaarPruefung" hidden>Ware ↔ Zettel einzeln vergleichen</button>
       <button class="kachel kachel-lp" data-ziel="lieferant">
         <svg viewBox="0 0 24 24"><path d="M3 7l9-4 9 4v10l-9 4-9-4z"/><path d="M3 7l9 4 9-4M12 11v10"/></svg>
         <span class="kachel-text"><b>Lieferanten&shy;prüfung</b><small>Zettel scannen · Ware abgleichen</small></span>
@@ -355,7 +356,7 @@
 </div>
 
 <div id="arbeit" hidden><div class="arbeit-karte"><div class="spinner"></div><b id="arbeitText">Wird gelesen …</b></div></div>
-<div id="zettelAnsicht" hidden><div class="lb-oben"><div id="zaInfo"></div><button class="rund rund-dunkel" id="zaZu" aria-label="Schließen"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div><div class="za-seiten" id="zaSeiten"></div><div class="za-knoepfe"><button class="btn btn-gefahr btn-gross" id="zaWeg">Zettel löschen</button><button class="btn btn-primaer btn-gross" id="zaZu2">Schließen</button></div></div>
+<div id="zettelAnsicht" hidden><div class="lb-oben"><div id="zaInfo"></div><button class="rund rund-dunkel" id="zaZu" aria-label="Schließen"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div><div class="za-seiten" id="zaSeiten"></div><div class="za-knoepfe"><button class="btn btn-gefahr btn-gross" id="zaWeg">Löschen</button><button class="btn btn-sekundaer btn-gross" id="zaDruck">Drucken</button><button class="btn btn-primaer btn-gross" id="zaZu2">Schließen</button></div></div>
 <div id="ablage" hidden><div class="ablage-karte"><svg viewBox="0 0 24 24"><path d="M6 3h9l4 4v14H6z"/><path d="M12 10v7M9 14l3 3 3-3"/></svg><b id="ablageTitel">PDF oder Bild hier ablegen</b><small>Alle Codes werden gelesen – jeder genau einmal.</small></div></div>
 
 <!-- Dialog -->
@@ -367,5 +368,6 @@
 <script src="pa.js?v=33"></script>
 <script src="zxing-reader.js?v=3.1.9"></script>
 <script src="app.js?v=33"></script>
+<div id="druckBereich" hidden></div>
 </body>
 </html>
