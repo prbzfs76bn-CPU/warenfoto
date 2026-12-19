@@ -11,7 +11,7 @@
  * Alles wird beim ersten Aufruf automatisch eingerichtet.
  */
 
-var VERSION = '3.2.3';
+var VERSION = '3.3.0';
 var SCHEMA = '4';
 var TOKEN_TAGE = 30;            // so lange bleibt man angemeldet
 var TOKEN_TAGE_MERKEN = 180;    // mit „Zugangsdaten merken“
@@ -119,6 +119,7 @@ function verarbeite_(req) {
     case 'lpZettelAblegen':   return lpZettelAblegen_(u, req);
     case 'zettelLaden':       return zettelLaden_(req);
     case 'lpZettelLoeschen':  return lpZettelLoeschen_(u, req);
+    case 'lpOffenAlle':       return lpOffenAlle_();
     case 'lpFotos':           return lpFotos_(req);
     case 'lieferantenListe':  return lieferantenListe_();
     case 'lieferantSpeichern':return lieferantSpeichern_(u, req);
@@ -494,7 +495,11 @@ function pruefungSpeichern_(u, req) {
   sh.appendRow([id, zeit_(req.zeit), u.name, u.id, String(req.codeWare || '').slice(0, 2000), String(req.codeZettel || '').slice(0, 2000),
                 String(req.paWare || ''), String(req.paZettel || ''), ergebnis, '', art]);
   var markiert = [];
-  if (ergebnis === 'OK' && req.paWare) try { markiert = lpPartieMarkieren_(u, normPartie_(req.paWare), req.zeit, req.codeWare); } catch (x) {}
+  if (ergebnis === 'OK' && req.paWare) try {
+    markiert = lpPartieMarkieren_(u, normPartie_(req.paWare), req.zeit, req.codeWare);
+    // merken, welche Lieferantenprüfung abgehakt wurde – damit Löschen den Haken wieder entfernt
+    if (markiert.length) { var zz = findeZeile_(sh, R.id, id); if (zz) sh.getRange(zz, R.vorgang).setValue(markiert[0]); }
+  } catch (x) {}
   return { gespeichert: true, lpMarkiert: markiert };
 }
 /** Eine geprüfte Partie auch in offenen Lieferantenprüfungen als „geprüft“ eintragen (egal über welchen Weg gescannt wurde). */
@@ -826,6 +831,21 @@ function lpPositionLoeschen_(u, req) {
   return lpLaden_(String(r[Q.vorgang - 1]));
 }
 
+/** Alle Partien aller offenen Lieferantenprüfungen – für „Warenprüfung gegen alle Zettel“. */
+function lpOffenAlle_() {
+  var lps = {}, liste = [];
+  zeilenAlle_('lp').forEach(function (r) {
+    if (String(r[L.status - 1] || 'offen') === 'abgeschlossen') return;
+    lps[String(r[L.vorgang - 1])] = { vorgang: String(r[L.vorgang - 1]), lieferant: String(r[L.lieferant - 1]), datum: datumTag_(r[L.datum - 1]) };
+  });
+  zeilenAlle_('pos').forEach(function (r) {
+    var vg = String(r[Q.vorgang - 1]);
+    if (!lps[vg] || istGeloescht_(r)) return;
+    liste.push({ v: vg, p: String(r[Q.partie - 1]), g: r[Q.geprueft - 1] ? 1 : 0 });
+  });
+  return { lps: Object.keys(lps).map(function (k) { return lps[k]; }), pos: liste, stand: Date.now() };
+}
+
 /**
  * Warenetikett gegen die Scanliste prüfen.
  * OK = Partie steht in der Liste und war noch nicht geprüft · DOPPELT = schon geprüft · NICHT_IN_LISTE = rot.
@@ -891,6 +911,7 @@ function lpListeLeeren_(u, req) {
   var lock = LockService.getScriptLock(); lock.waitLock(30000);
   try {
     findeZeilen_(sh, Q.vorgang, vorgang).forEach(function (zz) { if (!sh.getRange(zz, Q.geloescht).getValue()) sh.getRange(zz, Q.geloescht).setValue(jetzt); });
+    lpWiederOeffnen_([vorgang]);
     SpreadsheetApp.flush();
     protokoll_(u.login, 'Scanliste geleert', vorgang);
   } finally { lock.releaseLock(); }
@@ -898,26 +919,46 @@ function lpListeLeeren_(u, req) {
 }
 /** Einzelnen Prüfeintrag löschen (z. B. falschen Scan). War es ein „OK“, ist die Partie danach wieder offen. */
 function pruefungLoeschen_(u, req) {
-  var id = String(req.id || ''), pr = blatt_('pruefungen');
+  // ein Eintrag (id) oder mehrere (ids, z. B. „Ganze Prüfliste löschen“)
+  var ids = Array.isArray(req.ids) ? req.ids.map(String) : [String(req.id || '')];
+  ids = ids.filter(String);
+  var pr = blatt_('pruefungen'), sh = blatt_('pos'), vorgaenge = {}, betroffen = {}, n = 0;
   var lock = LockService.getScriptLock(); lock.waitLock(30000);
-  var vorgang = '';
   try {
-    var z = findeZeile_(pr, R.id, id);
-    if (!z) throw fehler_('Eintrag nicht gefunden.', 'EINGABE');
-    var r = pr.getRange(z, 1, 1, BLATT.pruefungen.kopf.length).getValues()[0];
-    vorgang = String(r[R.vorgang - 1] || '');
-    if (vorgang && r[R.ergebnis - 1] === 'OK') {
-      var sh = blatt_('pos');
-      findeZeilen_(sh, Q.vorgang, vorgang).forEach(function (zz) {
-        var p = sh.getRange(zz, 1, 1, BLATT.pos.kopf.length).getValues()[0];
-        if (String(p[Q.partie - 1]) === String(r[R.paWare - 1]) && p[Q.geprueft - 1]) sh.getRange(zz, Q.geprueft, 1, 3).setValues([['', '', '']]);
-      });
+    var weg = {}; ids.forEach(function (i) { weg[i] = true; });
+    var daten = pr.getLastRow() > 1 ? pr.getRange(2, 1, pr.getLastRow() - 1, BLATT.pruefungen.kopf.length).getValues() : [];
+    var pos = zeilenAlle_('pos');
+    for (var j = daten.length - 1; j >= 0; j--) {
+      var r = daten[j];
+      if (!weg[String(r[R.id - 1])]) continue;
+      var vg = String(r[R.vorgang - 1] || '');
+      if (vg) betroffen[vg] = true;
+      if (vg && r[R.ergebnis - 1] === 'OK') {        // Haken in der Lieferantenprüfung wieder entfernen
+        pos.forEach(function (p, k) {
+          if (String(p[Q.vorgang - 1]) === vg && String(p[Q.partie - 1]) === String(r[R.paWare - 1]) && p[Q.geprueft - 1]) {
+            sh.getRange(k + 2, Q.geprueft, 1, 3).setValues([['', '', '']]); p[Q.geprueft - 1] = '';
+          }
+        });
+        vorgaenge[vg] = true;
+      }
+      pr.deleteRow(j + 2); n++;
     }
-    pr.deleteRow(z);
+    lpWiederOeffnen_(Object.keys(vorgaenge));
     SpreadsheetApp.flush();
-    protokoll_(u.login, 'Prüfeintrag gelöscht', id + ' ' + r[R.paWare - 1]);
+    if (n) protokoll_(u.login, n === 1 ? 'Prüfeintrag gelöscht' : n + ' Prüfeinträge gelöscht', ids.join(', ').slice(0, 900));
   } finally { lock.releaseLock(); }
-  return vorgang ? lpLaden_(vorgang) : { ok: true };
+  if (!n && ids.length === 1 && !req.ids) throw fehler_('Eintrag nicht gefunden.', 'EINGABE');
+  var vs = Object.keys(betroffen);
+  return vs.length === 1 && !req.ids ? lpLaden_(vs[0]) : { geloescht: n, vorgaenge: vs };
+}
+/** Lieferantenprüfungen, bei denen wieder etwas offen ist, auf „offen“ zurücksetzen. */
+function lpWiederOeffnen_(vorgaenge) {
+  if (!vorgaenge.length) return;
+  var lsh = blatt_('lp');
+  vorgaenge.forEach(function (vg) {
+    var lz = findeZeile_(lsh, L.vorgang, vg);
+    if (lz && String(lsh.getRange(lz, L.status).getValue()) === 'abgeschlossen') lsh.getRange(lz, L.status).setValue('offen');
+  });
 }
 /** Foto löschen: Datei kommt in den Papierkorb von Google Drive (30 Tage wiederherstellbar).
     Die Nummer wird nicht neu vergeben – spätere Fotos zählen weiter, nichts wird überschrieben. */
