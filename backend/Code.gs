@@ -11,7 +11,7 @@
  * Alles wird beim ersten Aufruf automatisch eingerichtet.
  */
 
-var VERSION = '3.2.1';
+var VERSION = '3.2.3';
 var SCHEMA = '4';
 var TOKEN_TAGE = 30;            // so lange bleibt man angemeldet
 var TOKEN_TAGE_MERKEN = 180;    // mit „Zugangsdaten merken“
@@ -90,7 +90,7 @@ function verarbeite_(req) {
   var a = String(req.aktion || '');
 
   // ---- ohne Anmeldung ----
-  if (a === 'status') return { eingerichtet: anzahlBenutzer_() > 0, version: VERSION };
+  if (a === 'status') return { eingerichtet: alleBenutzer_().length > 0, version: VERSION };
   if (a === 'ersteinrichtung') return ersteinrichtung_(req);
   if (a === 'anmelden') return anmelden_(req);
 
@@ -144,8 +144,8 @@ function verarbeite_(req) {
 /* =========================== Einrichtung =========================== */
 
 function einrichten_() {
-  var props = PropertiesService.getScriptProperties();
-  if (props.getProperty('SS_ID') && props.getProperty('FOTO_ORDNER_ID') && props.getProperty('GEHEIM') && props.getProperty('SCHEMA') === SCHEMA) return;
+  var props = PropertiesService.getScriptProperties(), alle = props.getProperties();
+  if (alle.SS_ID && alle.FOTO_ORDNER_ID && alle.GEHEIM && alle.SCHEMA === SCHEMA) return;
   var lock = LockService.getScriptLock();
   lock.waitLock(30000);
   try {
@@ -465,6 +465,11 @@ function findeZeile_(sh, spalte, wert) {
   var r = sh.getRange(2, spalte, sh.getLastRow() - 1, 1).createTextFinder(String(wert)).matchEntireCell(true).matchCase(true).findNext();
   return r ? r.getRow() : 0;
 }
+/** Alle Zeilen eines Blatts mit wert in spalte – ein einziger Lesezugriff statt einer pro Zeile. */
+function zeilenMit_(k, spalte, wert) {
+  wert = String(wert);
+  return zeilenAlle_(k).filter(function (r) { return String(r[spalte - 1]) === wert; });
+}
 function findeZeilen_(sh, spalte, wert) {
   if (sh.getLastRow() < 2) return [];
   return sh.getRange(2, spalte, sh.getLastRow() - 1, 1).createTextFinder(String(wert)).matchEntireCell(true).matchCase(true).findAll()
@@ -488,7 +493,33 @@ function pruefungSpeichern_(u, req) {
   var art = req.art === 'MEHRFACH' ? 'MEHRFACH' : 'EINZEL';
   sh.appendRow([id, zeit_(req.zeit), u.name, u.id, String(req.codeWare || '').slice(0, 2000), String(req.codeZettel || '').slice(0, 2000),
                 String(req.paWare || ''), String(req.paZettel || ''), ergebnis, '', art]);
-  return { gespeichert: true };
+  var markiert = [];
+  if (ergebnis === 'OK' && req.paWare) try { markiert = lpPartieMarkieren_(u, normPartie_(req.paWare), req.zeit, req.codeWare); } catch (x) {}
+  return { gespeichert: true, lpMarkiert: markiert };
+}
+/** Eine geprüfte Partie auch in offenen Lieferantenprüfungen als „geprüft“ eintragen (egal über welchen Weg gescannt wurde). */
+function lpPartieMarkieren_(u, partie, zeit, code) {
+  if (!partie) return [];
+  var sh = blatt_('pos'), lock = LockService.getScriptLock(), vorgaenge = {};
+  lock.waitLock(30000);
+  try {
+    var alle = zeilenAlle_('pos'), schon = {};
+    alle.forEach(function (r) { if (String(r[Q.partie - 1]) === partie && !istGeloescht_(r) && r[Q.geprueft - 1]) schon[String(r[Q.vorgang - 1])] = true; });
+    for (var i = 0; i < alle.length; i++) {
+      var r = alle[i], vg = String(r[Q.vorgang - 1]);
+      if (String(r[Q.partie - 1]) !== partie || istGeloescht_(r) || r[Q.geprueft - 1] || schon[vg] || vorgaenge[vg]) continue;
+      sh.getRange(i + 2, Q.geprueft, 1, 3).setValues([[zeit_(zeit), u.name, String(code || '').slice(0, 2000)]]);
+      vorgaenge[vg] = true;
+    }
+    SpreadsheetApp.flush();
+  } finally { lock.releaseLock(); }
+  Object.keys(vorgaenge).forEach(function (vg) {        // alles geprüft → Lieferantenprüfung abschließen
+    var d = lpLaden_(vg);
+    if (d.zaehler.erwartet && !d.zaehler.offen && d.lp.status !== 'abgeschlossen') {
+      var lz = findeZeile_(blatt_('lp'), L.vorgang, vg); if (lz) blatt_('lp').getRange(lz, L.status).setValue('abgeschlossen');
+    }
+  });
+  return Object.keys(vorgaenge);
 }
 
 /**
@@ -571,9 +602,7 @@ function partieSuchen_(req) {
     var vg = /^[A-Z0-9][A-Z0-9\-]{0,39}$/.test(eingabe) ? vorgaengeZuPartie_(eingabe) : [];
     return { partie: eingabe, gefunden: false, vorschlaege: vorschlaege, fotos: [], vorgaenge: vg };
   }
-  var fs = blatt_('fotos'), zeilen = findeZeilen_(fs, F.partie, eingabe), breite = BLATT.fotos.kopf.length;
-  var fotos = zeilen.map(function (zz) {
-    var r = fs.getRange(zz, 1, 1, breite).getValues()[0];
+  var fotos = zeilenMit_('fotos', F.partie, eingabe).map(function (r) {
     return { id: String(r[F.id - 1]), dateiname: String(r[F.datei - 1]), nr: Number(r[F.nr - 1]), aufnahme: datumIso_(r[F.aufnahme - 1]),
              benutzer: String(r[F.benutzer - 1]), vorschauId: String(r[F.vorschau_id - 1]), dateiId: String(r[F.datei_id - 1]) };
   }).sort(function (a, b) { return a.nr - b.nr; });
@@ -734,14 +763,12 @@ function lpLaden_(vorgang) {
   });
   pos.forEach(function (p) { p.fotos = fotos[p.partie] || 0; });
   // Abweichende Warenscans (nicht in der Liste)
-  var pr = blatt_('pruefungen'), abw = [];
-  findeZeilen_(pr, R.vorgang, vorgang).forEach(function (zz) {
-    var r = pr.getRange(zz, 1, 1, BLATT.pruefungen.kopf.length).getValues()[0];
+  var abw = [];
+  zeilenMit_('pruefungen', R.vorgang, vorgang).forEach(function (r) {
     if (r[R.ergebnis - 1] === 'NICHT_IN_LISTE') abw.push({ id: String(r[R.id - 1]), partie: String(r[R.paWare - 1]), code: String(r[R.codeWare - 1]), zeit: datumIso_(r[R.zeit - 1]), benutzer: String(r[R.benutzer - 1]) });
   });
-  var fs = blatt_('fotos'), lpFotos = [];
-  findeZeilen_(fs, F.vorgang, vorgang).forEach(function (zz) {
-    var r = fs.getRange(zz, 1, 1, BLATT.fotos.kopf.length).getValues()[0];
+  var lpFotos = [];
+  zeilenMit_('fotos', F.vorgang, vorgang).forEach(function (r) {
     lpFotos.push({ id: String(r[F.id - 1]), dateiname: String(r[F.datei - 1]), partie: String(r[F.partie - 1]), aufnahme: datumIso_(r[F.aufnahme - 1]), benutzer: String(r[F.benutzer - 1]), vorschauId: String(r[F.vorschau_id - 1] || r[F.datei_id - 1]) });
   });
   return { lp: lp, positionen: pos, abweichungen: abw, zaehler: zaehler_(pos), fotos: lpFotos, stand: Date.now() };
@@ -948,10 +975,15 @@ function lpZettelAblegen_(u, req) {
 }
 /** Vorschaubilder der Fotos einer Lieferantenprüfung */
 function lpFotos_(req) {
-  var fs = blatt_('fotos'), liste = [];
-  findeZeilen_(fs, F.vorgang, String(req.vorgang || '')).slice(-80).forEach(function (zz) {
-    var r = fs.getRange(zz, 1, 1, BLATT.fotos.kopf.length).getValues()[0], v = '';
-    try { v = Utilities.base64Encode(DriveApp.getFileById(String(r[F.vorschau_id - 1] || r[F.datei_id - 1])).getBlob().getBytes()); } catch (x) {}
+  var zeilen = zeilenMit_('fotos', F.vorgang, String(req.vorgang || '')).slice(-80), liste = [];
+  var cache = CacheService.getScriptCache(), ids = zeilen.map(function (r) { return String(r[F.vorschau_id - 1] || r[F.datei_id - 1]); });
+  var imCache = ids.length ? cache.getAll(ids.map(function (i) { return 'vs_' + i; })) : {};
+  zeilen.forEach(function (r, i) {
+    var v = imCache['vs_' + ids[i]] || '';
+    if (!v) {
+      try { v = Utilities.base64Encode(DriveApp.getFileById(ids[i]).getBlob().getBytes()); } catch (x) {}
+      if (v && v.length < 95000) try { cache.put('vs_' + ids[i], v, 21600); } catch (x) {}
+    }
     liste.push({ id: String(r[F.id - 1]), dateiname: String(r[F.datei - 1]), partie: String(r[F.partie - 1]), aufnahme: datumIso_(r[F.aufnahme - 1]), benutzer: String(r[F.benutzer - 1]), vorschau: v });
   });
   return { fotos: liste };
